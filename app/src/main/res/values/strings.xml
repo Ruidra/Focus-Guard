@@ -1,0 +1,6 @@
+<resources>
+    <string name="app_name">Focus Guard</string>
+    <string name="accessibility_service_label">Focus Guard App &amp; Shorts Blocker</string>
+    <string name="accessibility_service_description">Detects when a selected distracting app or YouTube Shorts player is opened during an active focus session so Focus Guard can return you to your study session. Runs 100% locally and never reads private messages, passwords, or personal content.</string>
+    <string name="fgs_special_use_subtype">Maintains active focus countdown timer and monitors distraction guard state during a user-initiated study session.</string>
+</resources>

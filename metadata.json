@@ -1,0 +1,6 @@
+{
+  "name": "Focus Guard",
+  "description": "An intelligent study-focus and distraction blocker for Android featuring smart YouTube Shorts blocking, custom app blocklists, persistent timers, and privacy-first local statistics.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
