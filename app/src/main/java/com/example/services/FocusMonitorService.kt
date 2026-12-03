@@ -11,6 +11,7 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
+import android.os.PowerManager
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.example.FocusGuardApplication
@@ -20,6 +21,7 @@ import com.example.blocking.BlockingDecision
 import com.example.blocking.BlockingPolicyEngine
 import com.example.blocking.EssentialAppsPolicy
 import com.example.database.BlockReason
+import com.example.database.SessionPhase
 import com.example.permissions.PermissionStatusHelper
 import com.example.settings.ActiveSessionState
 import com.example.ui.blocking.BlockingActivity
@@ -42,11 +44,15 @@ class FocusMonitorService : Service() {
 
   override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
     if (intent?.action == ACTION_STOP) {
+      isServiceRunning = false
+      ServiceDiagnosticsTracker.markMonitorServiceState(false, "Stopped by session end")
       stopForeground(STOP_FOREGROUND_REMOVE)
       stopSelf()
       return START_NOT_STICKY
     }
 
+    isServiceRunning = true
+    ServiceDiagnosticsTracker.markMonitorServiceState(true, "Protection active")
     val notification = buildOngoingNotification(ActiveSessionState(isActive = true))
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
       startForeground(
@@ -66,6 +72,7 @@ class FocusMonitorService : Service() {
     if (monitorJob?.isActive == true) return
     val app = application as FocusGuardApplication
     val protectedPackages = EssentialAppsPolicy.getProtectedPackages(this)
+    val powerManager = getSystemService(Context.POWER_SERVICE) as? PowerManager
     lastUsageQueryTimeMillis = System.currentTimeMillis() - 15_000L
 
     monitorJob =
@@ -82,17 +89,28 @@ class FocusMonitorService : Service() {
           val now = System.currentTimeMillis()
           if (!session.isPaused && now >= session.endTimeMillis) {
             app.timerEngine.completeExpiredSessionIfNeeded()
-            break
+            val refreshed = app.preferencesRepository.getActiveSessionOnce()
+            if (!refreshed.isActive) break
           }
 
-          notifManager?.notify(NOTIFICATION_ID_ONGOING, buildOngoingNotification(session, now))
+          val screenInteractive = powerManager?.isInteractive ?: true
+          if (screenInteractive) {
+            notifManager?.notify(NOTIFICATION_ID_ONGOING, buildOngoingNotification(session, now))
+            ServiceDiagnosticsTracker.markMonitorServiceState(
+              active = true,
+              note = "${session.currentPhase.displayName} cycle ${session.currentCycle}/${session.totalCycles}",
+            )
+          }
 
-          // Fallback UsageStatsManager foreground check when AccessibilityService is off
+          // Fallback UsageStatsManager foreground check when AccessibilityService is off & screen is awake
           if (
-            !session.isPaused &&
+            screenInteractive &&
+              !session.isPaused &&
+              !session.isBreakActive &&
               !PermissionStatusHelper.isAccessibilityServiceEnabled(this@FocusMonitorService) &&
               PermissionStatusHelper.isUsageStatsPermissionGranted(this@FocusMonitorService)
           ) {
+            ServiceDiagnosticsTracker.markUsagePoll("UsageStats fallback check")
             val foregroundPkg = updateAndReadForegroundPackage(now)
             if (foregroundPkg != null) {
               val decision =
@@ -111,7 +129,7 @@ class FocusMonitorService : Service() {
             }
           }
 
-          delay(1200L)
+          delay(if (screenInteractive) 1200L else 5000L)
         }
       }
   }
@@ -190,13 +208,24 @@ class FocusMonitorService : Service() {
 
     val remaining = session.remainingMillis(nowMillis)
     val countdownText = TimeFormatters.formatCountdown(remaining)
+    val cycleSuffix =
+      if (session.totalCycles > 1) " • Cycle ${session.currentCycle}/${session.totalCycles}" else ""
+    val phaseLabel =
+      when {
+        session.isPaused -> "Paused"
+        session.currentPhase == SessionPhase.BREAK -> "Break Active"
+        else -> "Focus Mode Active"
+      }
     val statusText =
-      if (session.isPaused) "Paused • $countdownText remaining"
-      else "$countdownText remaining • ${session.blockedPackages.size} apps guarded"
+      when {
+        session.isPaused -> "Paused • $countdownText remaining$cycleSuffix"
+        session.currentPhase == SessionPhase.BREAK -> "$countdownText break remaining$cycleSuffix"
+        else -> "$countdownText remaining • ${session.blockedPackages.size} apps guarded$cycleSuffix"
+      }
 
     return NotificationCompat.Builder(this, FocusGuardApplication.CHANNEL_ACTIVE_SESSION)
       .setSmallIcon(R.drawable.ic_stat_focus_shield)
-      .setContentTitle("${session.title} — Focus Mode Active")
+      .setContentTitle("${session.title} — $phaseLabel")
       .setContentText(statusText)
       .setOngoing(true)
       .setOnlyAlertOnce(true)
@@ -209,6 +238,8 @@ class FocusMonitorService : Service() {
 
   override fun onDestroy() {
     super.onDestroy()
+    isServiceRunning = false
+    ServiceDiagnosticsTracker.markMonitorServiceState(false, "Service destroyed")
     monitorJob?.cancel()
     serviceScope.cancel()
   }
@@ -218,12 +249,17 @@ class FocusMonitorService : Service() {
     private const val ACTION_STOP = "com.example.action.STOP_FOCUS_MONITOR"
     private const val NOTIFICATION_ID_ONGOING = 2001
 
+    @Volatile var isServiceRunning: Boolean = false
+      private set
+
     fun start(context: Context) {
+      if (isServiceRunning) return
       val intent = Intent(context, FocusMonitorService::class.java).apply { action = ACTION_START }
       runCatching { ContextCompat.startForegroundService(context, intent) }
     }
 
     fun stop(context: Context) {
+      isServiceRunning = false
       runCatching { context.stopService(Intent(context, FocusMonitorService::class.java)) }
     }
   }

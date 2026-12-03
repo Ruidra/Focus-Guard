@@ -18,16 +18,18 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Apps
 import androidx.compose.material.icons.rounded.Bolt
-import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.LocalFireDepartment
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Schedule
-import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.SmartDisplay
+import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.WarningAmber
@@ -37,11 +39,14 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -60,6 +65,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.example.database.AppBlockMode
+import com.example.database.StudyMode
 import com.example.ui.FeaturedSocialAppUi
 import com.example.ui.FocusUiState
 import com.example.ui.components.AppDrawableIcon
@@ -72,6 +78,7 @@ import com.example.ui.theme.CoralDanger
 import com.example.ui.theme.EmeraldSuccess
 import com.example.ui.theme.MonoFontFamily
 import com.example.utils.TimeFormatters
+import kotlin.math.roundToInt
 
 private val QUICK_PRESET_MINUTES = listOf(25, 30, 45, 60, 120, 180, 240)
 
@@ -80,11 +87,14 @@ fun HomeScreen(
   uiState: FocusUiState,
   getAppIcon: (String) -> Drawable?,
   onSelectPresetMinutes: (Int) -> Unit,
-  onToggleAppBlock: (String, Boolean) -> Unit,
+  onSelectStudyMode: (StudyMode) -> Unit,
+  onSetAppBlockMode: (String, AppBlockMode) -> Unit,
   onQuickStartSession: (Int) -> Unit,
+  onEndActiveSession: () -> Unit,
   onOpenFocusSetup: () -> Unit,
   onOpenActiveSession: () -> Unit,
   onOpenAppSelection: () -> Unit,
+  onOpenSchedule: () -> Unit,
   onOpenSettings: () -> Unit,
   modifier: Modifier = Modifier,
 ) {
@@ -93,6 +103,11 @@ fun HomeScreen(
   val displayMillis =
     if (isRunning) uiState.liveTimer.remainingMillis
     else uiState.selectedPresetMinutes * 60_000L
+
+  val dailyGoalMinutes = uiState.settings.dailyGoalMinutes.coerceAtLeast(15)
+  val todayMinutes = uiState.statistics.todayFocusMinutes
+  val goalProgress = (todayMinutes.toFloat() / dailyGoalMinutes.toFloat()).coerceIn(0f, 1f)
+  val goalPercent = (goalProgress * 100f).roundToInt()
 
   var showCustomDurationDialog by remember { mutableStateOf(false) }
 
@@ -103,7 +118,7 @@ fun HomeScreen(
         contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
       ) {
-        // Greeting & Active Focus Status Header
+        // Header & Protection Status
         item {
           Row(
             modifier = Modifier.fillMaxWidth(),
@@ -126,6 +141,7 @@ fun HomeScreen(
             StatusPill(
               label =
                 when {
+                  isRunning && session.isBreakActive -> "Break Active"
                   isRunning && session.isPaused -> "Paused"
                   isRunning -> "Focus Active"
                   uiState.permissions.accessibilityEnabled -> "Shield Ready"
@@ -164,7 +180,7 @@ fun HomeScreen(
                   )
                   Text(
                     text =
-                      "Required to detect foreground apps and block distracting social apps on your device.",
+                      "Required to detect distracting apps, YouTube Shorts, and social Reels automatically.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                   )
@@ -174,30 +190,61 @@ fun HomeScreen(
           }
         }
 
-        // Large Circular Timer + Presets/Custom + START FOCUS CTA
+        // Large Study Timer + Mode Chips + Presets + START / END CTA
         item {
           FocusSurfaceCard(modifier = Modifier.fillMaxWidth()) {
             Column(
               modifier = Modifier.fillMaxWidth(),
               horizontalAlignment = Alignment.CenterHorizontally,
-              verticalArrangement = Arrangement.spacedBy(16.dp),
+              verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
+              if (!isRunning) {
+                LazyRow(
+                  horizontalArrangement = Arrangement.spacedBy(8.dp),
+                  modifier = Modifier.fillMaxWidth().testTag("home_study_mode_row"),
+                ) {
+                  items(StudyMode.entries) { mode ->
+                    val selected = uiState.selectedStudyMode == mode
+                    FilterChip(
+                      selected = selected,
+                      onClick = { onSelectStudyMode(mode) },
+                      label = { Text(mode.displayName) },
+                      colors =
+                        FilterChipDefaults.filterChipColors(
+                          selectedContainerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.22f),
+                          selectedLabelColor = MaterialTheme.colorScheme.primary,
+                        ),
+                      modifier = Modifier.testTag("home_mode_${mode.name}"),
+                    )
+                  }
+                }
+              }
+
               FocusTimerRing(
                 progress = if (isRunning) uiState.liveTimer.progressFraction else 0f,
                 timeText = TimeFormatters.formatCountdown(displayMillis),
                 subtitle =
                   when {
+                    isRunning && session.isBreakActive ->
+                      "Break • Cycle ${session.currentCycle}/${session.totalCycles}"
                     isRunning && session.isPaused -> "${session.title} • Paused"
                     isRunning ->
                       "${session.title} • Ends ${TimeFormatters.formatTimeOfDay(session.endTimeMillis)}"
+                    uiState.selectedStudyMode == StudyMode.POMODORO_25_5 ->
+                      "25m Focus / 5m Break • ${uiState.settings.customCycles} cycles"
+                    uiState.selectedStudyMode == StudyMode.DEEP_50_10 ->
+                      "50m Focus / 10m Break • ${uiState.settings.customCycles} cycles"
+                    uiState.selectedStudyMode == StudyMode.CUSTOM_INTERVALS ->
+                      "${uiState.settings.customWorkMinutes}m Focus / ${uiState.settings.customBreakMinutes}m Break"
                     else ->
                       "${TimeFormatters.formatDurationMinutes(uiState.selectedPresetMinutes)} Focus Duration"
                   },
                 isActive = isRunning && !session.isPaused,
+                isBreakPhase = session.isBreakActive,
                 modifier = Modifier.testTag("home_timer_ring"),
               )
 
-              if (!isRunning) {
+              if (!isRunning && uiState.selectedStudyMode == StudyMode.CUSTOM_TIMER) {
                 LazyRow(
                   horizontalArrangement = Arrangement.spacedBy(8.dp),
                   modifier = Modifier.fillMaxWidth().testTag("home_preset_row"),
@@ -256,7 +303,24 @@ fun HomeScreen(
                       modifier = Modifier.size(18.dp),
                     )
                     Spacer(modifier = Modifier.size(8.dp))
-                    Text("Open Active Session", style = MaterialTheme.typography.labelLarge)
+                    Text("Open Timer", style = MaterialTheme.typography.labelLarge)
+                  }
+
+                  if (!session.strictMode) {
+                    OutlinedButton(
+                      onClick = onEndActiveSession,
+                      colors = ButtonDefaults.outlinedButtonColors(contentColor = CoralDanger),
+                      modifier = Modifier.height(54.dp).testTag("home_end_session_button"),
+                      shape = MaterialTheme.shapes.medium,
+                    ) {
+                      Icon(
+                        imageVector = Icons.Rounded.Stop,
+                        contentDescription = "End study session",
+                        modifier = Modifier.size(18.dp),
+                      )
+                      Spacer(modifier = Modifier.size(4.dp))
+                      Text("End")
+                    }
                   }
                 } else {
                   Button(
@@ -313,7 +377,159 @@ fun HomeScreen(
           }
         }
 
-        // Installed Social Apps Quick Block/Allow Cards (Instagram, Facebook, WhatsApp)
+        // Daily Goal Progress + Streak + Today Metrics
+        item {
+          FocusSurfaceCard(modifier = Modifier.fillMaxWidth().testTag("home_daily_goal_card")) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+              Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+              ) {
+                Text(
+                  text = "Daily Focus Goal",
+                  style = MaterialTheme.typography.titleMedium,
+                )
+                Text(
+                  text =
+                    "${TimeFormatters.formatDurationMinutes(todayMinutes)} / ${TimeFormatters.formatDurationMinutes(dailyGoalMinutes)} ($goalPercent%)",
+                  style = MaterialTheme.typography.labelLarge.copy(fontFamily = MonoFontFamily),
+                  color = if (goalProgress >= 1f) EmeraldSuccess else MaterialTheme.colorScheme.primary,
+                )
+              }
+              LinearProgressIndicator(
+                progress = { goalProgress },
+                color = if (goalProgress >= 1f) EmeraldSuccess else MaterialTheme.colorScheme.primary,
+                modifier = Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(50)),
+              )
+            }
+          }
+        }
+
+        item {
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+          ) {
+            MetricTile(
+              icon = Icons.Rounded.Timer,
+              accent = MaterialTheme.colorScheme.primary,
+              label = "Focused Today",
+              value = TimeFormatters.formatDurationMinutes(todayMinutes),
+              modifier = Modifier.weight(1f).testTag("home_metric_focused_today"),
+            )
+            MetricTile(
+              icon = Icons.Rounded.Bolt,
+              accent = CoralDanger,
+              label = "Blocked Today",
+              value = "${uiState.statistics.totalBlockedToday}",
+              modifier = Modifier.weight(1f).testTag("home_metric_blocked_today"),
+            )
+            MetricTile(
+              icon = Icons.Rounded.LocalFireDepartment,
+              accent = AmberWarning,
+              label = "Study Streak",
+              value = "${uiState.statistics.currentStreakDays}d",
+              modifier = Modifier.weight(1f).testTag("home_metric_streak"),
+            )
+          }
+        }
+
+        // Shortcuts to App Management & Schedules (+ Next Scheduled Session info)
+        item {
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+          ) {
+            FocusSurfaceCard(
+              onClick = onOpenAppSelection,
+              modifier = Modifier.weight(1f).testTag("home_shortcut_apps"),
+            ) {
+              Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+              ) {
+                Icon(
+                  imageVector = Icons.Rounded.Apps,
+                  contentDescription = "Manage blocked apps",
+                  tint = MaterialTheme.colorScheme.primary,
+                )
+                Column {
+                  Text(text = "App Rules", style = MaterialTheme.typography.titleMedium)
+                  Text(
+                    text = "${uiState.blockedApps.size} blocked • ${uiState.reelsProtectedApps.size} Reels",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                  )
+                }
+              }
+            }
+
+            FocusSurfaceCard(
+              onClick = onOpenSchedule,
+              modifier = Modifier.weight(1f).testTag("home_shortcut_schedule"),
+            ) {
+              Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+              ) {
+                Icon(
+                  imageVector = Icons.Rounded.CalendarMonth,
+                  contentDescription = "Manage schedules",
+                  tint = MaterialTheme.colorScheme.secondary,
+                )
+                Column {
+                  Text(text = "Schedule", style = MaterialTheme.typography.titleMedium)
+                  Text(
+                    text =
+                      uiState.nextSchedule?.formattedTime
+                        ?: "${uiState.schedules.count { it.isEnabled }} active blocks",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                  )
+                }
+              }
+            }
+          }
+        }
+
+        // YouTube Smart Guard Summary
+        item {
+          FocusSurfaceCard(
+            onClick = onOpenAppSelection,
+            modifier = Modifier.fillMaxWidth().testTag("home_guarded_apps_card"),
+          ) {
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+              Icon(
+                imageVector = Icons.Rounded.SmartDisplay,
+                contentDescription = "Smart YouTube Guard",
+                tint =
+                  if (uiState.smartYoutubeEnabled) EmeraldSuccess
+                  else MaterialTheme.colorScheme.onSurfaceVariant,
+              )
+              Column(modifier = Modifier.weight(1f)) {
+                Text(
+                  text =
+                    if (uiState.smartYoutubeEnabled)
+                      "YouTube Shorts Blocked • Normal Videos Open"
+                    else "Smart YouTube Shorts Guard Off",
+                  style = MaterialTheme.typography.titleMedium,
+                )
+                Text(
+                  text = "Calls, SMS & educational playlists stay accessible.",
+                  style = MaterialTheme.typography.bodyMedium,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+              }
+            }
+          }
+        }
+
+        // Social Media & Reels Guard Quick Cards (Instagram, Facebook, TikTok, WhatsApp)
         item {
           Row(
             modifier = Modifier.fillMaxWidth(),
@@ -327,7 +543,7 @@ fun HomeScreen(
                 color = MaterialTheme.colorScheme.onBackground,
               )
               Text(
-                text = "Installed social apps detected on your device",
+                text = "Block full apps or selectively block Reels / short feeds",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
               )
@@ -358,7 +574,7 @@ fun HomeScreen(
                 )
                 Column(modifier = Modifier.weight(1f)) {
                   Text(
-                    text = "Instagram, Facebook & WhatsApp not installed",
+                    text = "No featured social apps installed",
                     style = MaterialTheme.typography.titleMedium,
                   )
                   Text(
@@ -375,12 +591,11 @@ fun HomeScreen(
             FeaturedSocialAppCard(
               app = socialApp,
               iconDrawable = getAppIcon(socialApp.packageName),
-              onToggle = { shouldBlock -> onToggleAppBlock(socialApp.packageName, shouldBlock) },
+              onSetMode = { mode -> onSetAppBlockMode(socialApp.packageName, mode) },
             )
           }
         }
 
-        // Honest WhatsApp Blocking Notice when WhatsApp is set to Block
         if (uiState.isWhatsAppBlocked) {
           item {
             FocusSurfaceCard(
@@ -408,77 +623,6 @@ fun HomeScreen(
             }
           }
         }
-
-        // Today's Metrics Strip
-        item {
-          Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-          ) {
-            MetricTile(
-              icon = Icons.Rounded.Timer,
-              accent = MaterialTheme.colorScheme.primary,
-              label = "Focused Today",
-              value = TimeFormatters.formatDurationMinutes(uiState.statistics.todayFocusMinutes),
-              modifier = Modifier.weight(1f).testTag("home_metric_focused_today"),
-            )
-            MetricTile(
-              icon = Icons.Rounded.CheckCircle,
-              accent = EmeraldSuccess,
-              label = "Completed",
-              value = "${uiState.statistics.completedSessionsCount}",
-              modifier = Modifier.weight(1f).testTag("home_metric_completed_sessions"),
-            )
-            MetricTile(
-              icon = Icons.Rounded.Bolt,
-              accent = MaterialTheme.colorScheme.secondary,
-              label = "Blocked Today",
-              value = "${uiState.statistics.totalBlockedToday}",
-              modifier = Modifier.weight(1f).testTag("home_metric_blocked_today"),
-            )
-          }
-        }
-
-        // YouTube Smart Guard & Additional Blocked Apps Summary
-        item {
-          FocusSurfaceCard(
-            onClick = onOpenAppSelection,
-            modifier = Modifier.fillMaxWidth().testTag("home_guarded_apps_card"),
-          ) {
-            Row(
-              modifier = Modifier.fillMaxWidth(),
-              horizontalArrangement = Arrangement.SpaceBetween,
-              verticalAlignment = Alignment.CenterVertically,
-            ) {
-              Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-              ) {
-                Icon(
-                  imageVector = Icons.Rounded.SmartDisplay,
-                  contentDescription = "Smart YouTube Guard",
-                  tint =
-                    if (uiState.smartYoutubeEnabled) EmeraldSuccess
-                    else MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Column {
-                  Text(
-                    text =
-                      if (uiState.smartYoutubeEnabled)
-                        "YouTube Shorts Blocked • Normal Videos Open"
-                      else "Smart YouTube Shorts Guard Off",
-                    style = MaterialTheme.typography.titleMedium,
-                  )
-                  Text(
-                    text = "${uiState.blockedApps.size} total apps selected to block • Calls & SMS always allowed",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                  )
-                }
-              }
-            }
-          }
-        }
       }
     }
   }
@@ -499,56 +643,87 @@ fun HomeScreen(
 private fun FeaturedSocialAppCard(
   app: FeaturedSocialAppUi,
   iconDrawable: Drawable?,
-  onToggle: (Boolean) -> Unit,
+  onSetMode: (AppBlockMode) -> Unit,
 ) {
+  val borderColor =
+    when (app.blockMode) {
+      AppBlockMode.BLOCK -> CoralDanger.copy(alpha = 0.45f)
+      AppBlockMode.SMART_REELS_ONLY -> MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
+      else -> MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)
+    }
+
   FocusSurfaceCard(
-    borderColor =
-      if (app.isBlocked) CoralDanger.copy(alpha = 0.45f)
-      else MaterialTheme.colorScheme.outline.copy(alpha = 0.55f),
+    borderColor = borderColor,
     modifier = Modifier.fillMaxWidth().testTag("featured_app_card_${app.packageName}"),
   ) {
-    Row(
-      modifier = Modifier.fillMaxWidth(),
-      verticalAlignment = Alignment.CenterVertically,
-      horizontalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-      AppDrawableIcon(
-        drawable = iconDrawable,
-        contentDescription = "${app.displayName} icon",
-        modifier = Modifier.size(44.dp),
-      )
-
-      Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        Text(
-          text = app.displayName,
-          style = MaterialTheme.typography.titleMedium,
-          fontWeight = FontWeight.SemiBold,
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+      ) {
+        AppDrawableIcon(
+          drawable = iconDrawable,
+          contentDescription = "${app.displayName} icon",
+          modifier = Modifier.size(42.dp),
         )
-        Text(
-          text =
-            if (app.isBlocked) "Blocked during focus • ${app.packageName}"
-            else "Allowed • ${app.packageName}",
-          style = MaterialTheme.typography.labelSmall,
-          color =
-            if (app.isBlocked) CoralDanger
-            else MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+          Text(
+            text = app.displayName,
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.SemiBold,
+          )
+          Text(
+            text =
+              when (app.blockMode) {
+                AppBlockMode.BLOCK -> "Full app blocked during focus"
+                AppBlockMode.SMART_REELS_ONLY -> "Reels / short-video feed blocked • Messages open"
+                else -> "Allowed during focus • ${app.packageName}"
+              },
+            style = MaterialTheme.typography.labelSmall,
+            color =
+              when (app.blockMode) {
+                AppBlockMode.BLOCK -> CoralDanger
+                AppBlockMode.SMART_REELS_ONLY -> EmeraldSuccess
+                else -> MaterialTheme.colorScheme.onSurfaceVariant
+              },
+          )
+        }
       }
 
-      Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-      ) {
-        Text(
-          text = if (app.isBlocked) "Block" else "Allow",
-          style = MaterialTheme.typography.labelMedium,
-          color = if (app.isBlocked) CoralDanger else EmeraldSuccess,
-        )
-        Switch(
-          checked = app.isBlocked,
-          onCheckedChange = onToggle,
-          modifier = Modifier.testTag("featured_app_switch_${app.packageName}"),
-        )
+      if (app.supportsSelectiveReels) {
+        val modes =
+          listOf(
+            AppBlockMode.ALLOW to "Allow",
+            AppBlockMode.SMART_REELS_ONLY to "Reels",
+            AppBlockMode.BLOCK to "Block",
+          )
+        SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+          modes.forEachIndexed { idx, (mode, label) ->
+            SegmentedButton(
+              selected = app.blockMode == mode,
+              onClick = { onSetMode(mode) },
+              shape = SegmentedButtonDefaults.itemShape(index = idx, count = modes.size),
+              modifier = Modifier.testTag("featured_mode_${app.packageName}_${mode.name}"),
+            ) {
+              Text(label, style = MaterialTheme.typography.labelMedium, maxLines = 1)
+            }
+          }
+        }
+      } else {
+        val modes = listOf(AppBlockMode.ALLOW to "Allow", AppBlockMode.BLOCK to "Block App")
+        SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+          modes.forEachIndexed { idx, (mode, label) ->
+            SegmentedButton(
+              selected = app.blockMode == mode,
+              onClick = { onSetMode(mode) },
+              shape = SegmentedButtonDefaults.itemShape(index = idx, count = modes.size),
+              modifier = Modifier.testTag("featured_mode_${app.packageName}_${mode.name}"),
+            ) {
+              Text(label, style = MaterialTheme.typography.labelMedium, maxLines = 1)
+            }
+          }
+        }
       }
     }
   }

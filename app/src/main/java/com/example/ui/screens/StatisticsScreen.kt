@@ -1,5 +1,11 @@
 package com.example.ui.screens
 
+import android.content.Context
+import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -18,28 +24,46 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Block
+import androidx.compose.material.icons.rounded.CalendarToday
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Insights
+import androidx.compose.material.icons.rounded.LocalFireDepartment
+import androidx.compose.material.icons.rounded.Timeline
 import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.example.database.SessionStatus
+import com.example.statistics.DailyFocusPoint
+import com.example.statistics.StreakDayCell
+import com.example.statistics.TimelineSessionPoint
 import com.example.ui.FocusUiState
 import com.example.ui.components.AtmosphericBackdrop
 import com.example.ui.components.EmptyStateCard
 import com.example.ui.components.FocusSurfaceCard
 import com.example.ui.components.WeeklyFocusChart
 import com.example.ui.theme.AmberWarning
+import com.example.ui.theme.CoralDanger
 import com.example.ui.theme.EmeraldSuccess
 import com.example.ui.theme.MonoFontFamily
 import com.example.utils.TimeFormatters
@@ -47,84 +71,169 @@ import com.example.utils.TimeFormatters
 @Composable
 fun StatisticsScreen(
   uiState: FocusUiState,
+  onExportCsvRequested: ((String) -> Unit) -> Unit,
   modifier: Modifier = Modifier,
 ) {
+  val context = LocalContext.current
   val stats = uiState.statistics
   val maxBlockedCount = (stats.topBlockedApps.maxOfOrNull { it.attemptCount } ?: 1).coerceAtLeast(1)
+  var pendingCsvContent by remember { mutableStateOf<String?>(null) }
+
+  val createCsvLauncher =
+    rememberLauncherForActivityResult(
+      contract = ActivityResultContracts.CreateDocument("text/csv"),
+    ) { uri ->
+      val csvText = pendingCsvContent
+      pendingCsvContent = null
+      if (uri != null && csvText != null) {
+        writeTextToUri(context, uri, csvText)
+      }
+    }
 
   AtmosphericBackdrop(modifier = modifier) {
     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
       LazyColumn(
-        modifier = Modifier.widthIn(max = 600.dp).fillMaxSize(),
+        modifier = Modifier.widthIn(max = 600.dp).fillMaxSize().testTag("stats_list"),
         contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
       ) {
         item {
-          Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(
-              text = "Focus Insights",
-              style = MaterialTheme.typography.headlineMedium,
-              modifier = Modifier.testTag("stats_title"),
-            )
-            Text(
-              text = "All metrics are calculated locally from your real study history.",
-              style = MaterialTheme.typography.bodyMedium,
-              color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+              Text(
+                text = "Statistics",
+                style = MaterialTheme.typography.headlineMedium,
+                modifier = Modifier.testTag("stats_title"),
+              )
+              Text(
+                text = "Real local metrics & session logs.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+              )
+            }
+
+            OutlinedButton(
+              onClick = {
+                onExportCsvRequested { csv ->
+                  pendingCsvContent = csv
+                  createCsvLauncher.launch("focus_guard_statistics.csv")
+                }
+              },
+              modifier = Modifier.height(48.dp).testTag("stats_export_csv_button"),
+              shape = MaterialTheme.shapes.small,
+            ) {
+              Icon(imageVector = Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(16.dp))
+              Spacer(modifier = Modifier.size(6.dp))
+              Text("CSV")
+            }
           }
         }
 
-        // KPI Summary Row
+        // Daily, Weekly, Monthly Study Time Row
         item {
           Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
           ) {
-            FocusSurfaceCard(modifier = Modifier.weight(1f).testTag("stats_today_card")) {
-              Text(
-                text = TimeFormatters.formatDurationMinutes(stats.todayFocusMinutes),
-                style = MaterialTheme.typography.titleLarge.copy(fontFamily = MonoFontFamily),
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.primary,
-              )
-              Text(
-                text = "Today",
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-              )
-            }
+            KpiStatCard(
+              value = TimeFormatters.formatDurationMinutes(stats.todayFocusMinutes),
+              label = "Today",
+              accent = MaterialTheme.colorScheme.primary,
+              modifier = Modifier.weight(1f).testTag("stats_today_card"),
+            )
+            KpiStatCard(
+              value = TimeFormatters.formatDurationMinutes(stats.weeklyFocusMinutes),
+              label = "7 Days",
+              accent = MaterialTheme.colorScheme.secondary,
+              modifier = Modifier.weight(1f).testTag("stats_week_card"),
+            )
+            KpiStatCard(
+              value = TimeFormatters.formatDurationMinutes(stats.monthlyFocusMinutes),
+              label = "30 Days",
+              accent = EmeraldSuccess,
+              modifier = Modifier.weight(1f).testTag("stats_month_card"),
+            )
+          }
+        }
 
-            FocusSurfaceCard(modifier = Modifier.weight(1f).testTag("stats_week_card")) {
-              Text(
-                text = TimeFormatters.formatDurationMinutes(stats.weeklyFocusMinutes),
-                style = MaterialTheme.typography.titleLarge.copy(fontFamily = MonoFontFamily),
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.secondary,
-              )
-              Text(
-                text = "7-Day Total",
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-              )
-            }
+        // Study Streak, Total Focus & Pomodoro Completion Card
+        item {
+          FocusSurfaceCard(modifier = Modifier.fillMaxWidth().testTag("stats_streak_card")) {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+              Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+              ) {
+                Row(
+                  verticalAlignment = Alignment.CenterVertically,
+                  horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                  Icon(
+                    imageVector = Icons.Rounded.LocalFireDepartment,
+                    contentDescription = "Study streak",
+                    tint = AmberWarning,
+                  )
+                  Text(text = "Streaks & Completion", style = MaterialTheme.typography.titleMedium)
+                }
+                Text(
+                  text = "Total: ${TimeFormatters.formatDurationMinutes(stats.totalFocusMinutes)}",
+                  style = MaterialTheme.typography.labelLarge.copy(fontFamily = MonoFontFamily),
+                  color = MaterialTheme.colorScheme.primary,
+                )
+              }
 
-            FocusSurfaceCard(modifier = Modifier.weight(1f).testTag("stats_completed_card")) {
-              Text(
-                text = "${stats.completedSessionsCount}",
-                style = MaterialTheme.typography.titleLarge.copy(fontFamily = MonoFontFamily),
-                fontWeight = FontWeight.Bold,
-                color = EmeraldSuccess,
-              )
-              Text(
-                text = "Completed",
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-              )
+              Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+              ) {
+                MiniStatMetric(
+                  value = "${stats.currentStreakDays}d",
+                  label = "Current Streak",
+                  color = AmberWarning,
+                )
+                MiniStatMetric(
+                  value = "${stats.longestStreakDays}d",
+                  label = "Best Streak",
+                  color = MaterialTheme.colorScheme.primary,
+                )
+                MiniStatMetric(
+                  value = "${stats.completedSessionsCount}",
+                  label = "Completed",
+                  color = EmeraldSuccess,
+                )
+                MiniStatMetric(
+                  value = "${stats.interruptedSessionsCount}",
+                  label = "Interrupted",
+                  color = CoralDanger,
+                )
+              }
+
+              Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+              ) {
+                Text(
+                  text =
+                    "Pomodoro rate: ${stats.pomodoroCompletionRatePercent}% (${stats.pomodoroCompletedCount}/${stats.pomodoroTotalCount})",
+                  style = MaterialTheme.typography.labelMedium,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Text(
+                  text = "Blocked: ${stats.totalBlockedToday} today • ${stats.totalBlockedAllTime} total",
+                  style = MaterialTheme.typography.labelMedium,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+              }
             }
           }
         }
 
-        // Interactive Weekly Progress Chart
+        // Weekly Progress Chart
         item {
           FocusSurfaceCard(modifier = Modifier.fillMaxWidth().testTag("stats_weekly_chart_card")) {
             Row(
@@ -136,19 +245,84 @@ fun StatisticsScreen(
                 contentDescription = "Weekly progress chart",
                 tint = MaterialTheme.colorScheme.primary,
               )
-              Text(text = "Weekly Progress", style = MaterialTheme.typography.titleMedium)
+              Text(text = "Weekly Focus Chart", style = MaterialTheme.typography.titleMedium)
             }
             Spacer(modifier = Modifier.height(10.dp))
             WeeklyFocusChart(points = stats.weeklyDailyBreakdown)
           }
         }
 
-        // Most Frequently Blocked Apps
+        // Monthly 30-Day Productivity Chart
         item {
-          Text(
-            text = "Most Frequently Blocked",
-            style = MaterialTheme.typography.titleMedium,
-          )
+          FocusSurfaceCard(modifier = Modifier.fillMaxWidth().testTag("stats_monthly_chart_card")) {
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              horizontalArrangement = Arrangement.SpaceBetween,
+              verticalAlignment = Alignment.CenterVertically,
+            ) {
+              Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+              ) {
+                Icon(
+                  imageVector = Icons.Rounded.Insights,
+                  contentDescription = "Monthly productivity chart",
+                  tint = MaterialTheme.colorScheme.secondary,
+                )
+                Text(text = "Monthly Productivity (30 Days)", style = MaterialTheme.typography.titleMedium)
+              }
+              Text(
+                text = TimeFormatters.formatDurationMinutes(stats.monthlyFocusMinutes),
+                style = MaterialTheme.typography.labelLarge.copy(fontFamily = MonoFontFamily),
+                color = MaterialTheme.colorScheme.secondary,
+              )
+            }
+            Spacer(modifier = Modifier.height(10.dp))
+            MonthlyProductivityChart(points = stats.monthlyDailyBreakdown)
+          }
+        }
+
+        // 28-Day Study Streak Calendar
+        item {
+          FocusSurfaceCard(modifier = Modifier.fillMaxWidth().testTag("stats_streak_calendar_card")) {
+            Row(
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+              Icon(
+                imageVector = Icons.Rounded.CalendarToday,
+                contentDescription = "Study streak calendar",
+                tint = EmeraldSuccess,
+              )
+              Text(text = "28-Day Study Streak Calendar", style = MaterialTheme.typography.titleMedium)
+            }
+            Spacer(modifier = Modifier.height(10.dp))
+            StudyStreakCalendarGrid(days = stats.streakCalendarDays)
+          }
+        }
+
+        // Daily Focus Timeline
+        item {
+          FocusSurfaceCard(modifier = Modifier.fillMaxWidth().testTag("stats_daily_timeline_card")) {
+            Row(
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+              Icon(
+                imageVector = Icons.Rounded.Timeline,
+                contentDescription = "Daily focus timeline",
+                tint = MaterialTheme.colorScheme.primary,
+              )
+              Text(text = "Today's Focus Timeline", style = MaterialTheme.typography.titleMedium)
+            }
+            Spacer(modifier = Modifier.height(10.dp))
+            DailyFocusTimelineView(events = stats.todayTimeline)
+          }
+        }
+
+        // App Distraction Breakdown
+        item {
+          Text(text = "App Distraction Breakdown", style = MaterialTheme.typography.titleMedium)
         }
 
         if (stats.topBlockedApps.isEmpty()) {
@@ -157,7 +331,7 @@ fun StatisticsScreen(
               icon = Icons.Rounded.Block,
               title = "No distractions intercepted yet",
               subtitle =
-                "When you open a blocked app or YouTube Shorts during focus mode, it will appear here.",
+                "When Focus Guard blocks a distracting app, Shorts, or Reels during a study session, counts appear here.",
             )
           }
         } else {
@@ -171,10 +345,7 @@ fun StatisticsScreen(
                   verticalAlignment = Alignment.CenterVertically,
                 ) {
                   Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                      text = stat.appName,
-                      style = MaterialTheme.typography.titleMedium,
-                    )
+                    Text(text = stat.appName, style = MaterialTheme.typography.titleMedium)
                     Text(
                       text = stat.packageName,
                       style = MaterialTheme.typography.labelSmall,
@@ -224,18 +395,15 @@ fun StatisticsScreen(
 
         // Session History
         item {
-          Text(
-            text = "Session History",
-            style = MaterialTheme.typography.titleMedium,
-          )
+          Text(text = "Session History", style = MaterialTheme.typography.titleMedium)
         }
 
         if (stats.recentSessions.isEmpty()) {
           item {
             EmptyStateCard(
               icon = Icons.Rounded.Timer,
-              title = "No completed sessions yet",
-              subtitle = "Start a study timer from the Focus tab to begin tracking your progress.",
+              title = "No recorded sessions yet",
+              subtitle = "Start a focus timer or schedule from Home to record real study history.",
             )
           }
         } else {
@@ -248,10 +416,7 @@ fun StatisticsScreen(
                 verticalAlignment = Alignment.CenterVertically,
               ) {
                 Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                  Text(
-                    text = session.title,
-                    style = MaterialTheme.typography.titleMedium,
-                  )
+                  Text(text = session.title, style = MaterialTheme.typography.titleMedium)
                   Text(
                     text =
                       "${TimeFormatters.formatSessionDate(session.startTimeMillis)} • ${session.status.displayName}",
@@ -280,5 +445,175 @@ fun StatisticsScreen(
         }
       }
     }
+  }
+}
+
+@Composable
+private fun KpiStatCard(
+  value: String,
+  label: String,
+  accent: androidx.compose.ui.graphics.Color,
+  modifier: Modifier = Modifier,
+) {
+  FocusSurfaceCard(modifier = modifier) {
+    Text(
+      text = value,
+      style = MaterialTheme.typography.titleLarge.copy(fontFamily = MonoFontFamily),
+      fontWeight = FontWeight.Bold,
+      color = accent,
+    )
+    Text(
+      text = label,
+      style = MaterialTheme.typography.labelMedium,
+      color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+  }
+}
+
+@Composable
+private fun MiniStatMetric(
+  value: String,
+  label: String,
+  color: androidx.compose.ui.graphics.Color,
+) {
+  Column(horizontalAlignment = Alignment.CenterHorizontally) {
+    Text(
+      text = value,
+      style = MaterialTheme.typography.titleLarge.copy(fontFamily = MonoFontFamily),
+      fontWeight = FontWeight.Bold,
+      color = color,
+    )
+    Text(
+      text = label,
+      style = MaterialTheme.typography.labelSmall,
+      color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+  }
+}
+
+@Composable
+private fun MonthlyProductivityChart(points: List<DailyFocusPoint>) {
+  val primary = MaterialTheme.colorScheme.secondary
+  val muted = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)
+  val maxMinutes = (points.maxOfOrNull { it.minutesFocused } ?: 60).coerceAtLeast(60)
+
+  Box(modifier = Modifier.fillMaxWidth().height(92.dp)) {
+    Canvas(modifier = Modifier.fillMaxSize()) {
+      if (points.isEmpty()) return@Canvas
+      val slot = size.width / points.size
+      val barW = (slot * 0.62f).coerceAtLeast(3.dp.toPx())
+      points.forEachIndexed { idx, pt ->
+        val left = idx * slot + (slot - barW) / 2f
+        val ratio = (pt.minutesFocused.toFloat() / maxMinutes.toFloat()).coerceIn(0f, 1f)
+        val h = (size.height * ratio).coerceAtLeast(if (pt.minutesFocused > 0) 6f else 3f)
+        drawRoundRect(
+          color = if (pt.minutesFocused > 0) primary else muted,
+          topLeft = Offset(left, size.height - h),
+          size = Size(barW, h),
+          cornerRadius = CornerRadius(4.dp.toPx(), 4.dp.toPx()),
+        )
+      }
+    }
+  }
+}
+
+@Composable
+private fun StudyStreakCalendarGrid(days: List<StreakDayCell>) {
+  val rows = days.chunked(7)
+  Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    rows.forEach { week ->
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+      ) {
+        week.forEach { cell ->
+          val intensity =
+            when {
+              cell.minutesFocused >= 90 -> EmeraldSuccess.copy(alpha = 0.78f)
+              cell.minutesFocused >= 30 -> EmeraldSuccess.copy(alpha = 0.45f)
+              cell.minutesFocused > 0 -> EmeraldSuccess.copy(alpha = 0.22f)
+              else -> MaterialTheme.colorScheme.surface.copy(alpha = 0.6f)
+            }
+          Surface(
+            modifier = Modifier.weight(1f).height(30.dp),
+            shape = RoundedCornerShape(8.dp),
+            color = intensity,
+            border =
+              if (cell.isToday) BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary)
+              else null,
+          ) {
+            Box(contentAlignment = Alignment.Center) {
+              Text(
+                text = cell.dayOfMonth.toString(),
+                style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFontFamily),
+                color = MaterialTheme.colorScheme.onSurface,
+                textAlign = TextAlign.Center,
+              )
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+@Composable
+private fun DailyFocusTimelineView(events: List<TimelineSessionPoint>) {
+  if (events.isEmpty()) {
+    Text(
+      text = "No study sessions logged yet today.",
+      style = MaterialTheme.typography.bodyMedium,
+      color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+    return
+  }
+  Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    events.forEach { item ->
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+      ) {
+        Row(
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
+          modifier = Modifier.weight(1f),
+        ) {
+          Box(
+            modifier =
+              Modifier
+                .size(8.dp)
+                .clip(RoundedCornerShape(50))
+                .background(if (item.completed) EmeraldSuccess else AmberWarning)
+          )
+          Column {
+            Text(text = item.title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+            Text(
+              text = item.startTimeLabel,
+              style = MaterialTheme.typography.labelSmall,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+          }
+        }
+        Text(
+          text = TimeFormatters.formatDurationMinutes(item.durationMinutes),
+          style = MaterialTheme.typography.labelLarge.copy(fontFamily = MonoFontFamily),
+          color = if (item.completed) EmeraldSuccess else AmberWarning,
+        )
+      }
+    }
+  }
+}
+
+private fun writeTextToUri(context: Context, uri: android.net.Uri, content: String) {
+  runCatching {
+    context.contentResolver.openOutputStream(uri)?.use { out ->
+      out.write(content.toByteArray(Charsets.UTF_8))
+      out.flush()
+    }
+  }.onSuccess {
+    Toast.makeText(context, "Statistics exported to CSV.", Toast.LENGTH_SHORT).show()
+  }.onFailure {
+    Toast.makeText(context, "Unable to export CSV file.", Toast.LENGTH_SHORT).show()
   }
 }

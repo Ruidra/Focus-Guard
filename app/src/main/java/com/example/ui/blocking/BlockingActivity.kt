@@ -47,10 +47,10 @@ class BlockingActivity : ComponentActivity() {
       val payload by payloadFlow.collectAsStateWithLifecycle()
 
       var sawActiveSession by remember { mutableStateOf(false) }
-      LaunchedEffect(snapshot.session.isActive) {
-        if (snapshot.session.isActive) {
+      LaunchedEffect(snapshot.session.isActive, snapshot.session.isBreakActive) {
+        if (snapshot.session.isActive && !snapshot.session.isBreakActive) {
           sawActiveSession = true
-        } else if (sawActiveSession) {
+        } else if (sawActiveSession || snapshot.session.isBreakActive) {
           finish()
         }
       }

@@ -1,10 +1,12 @@
 package com.example.ui.blocking
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -33,7 +35,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
@@ -59,6 +60,33 @@ fun BlockingScreen(
   onReturnToYoutubeVideos: (() -> Unit)? = null,
 ) {
   val isShorts = reason == BlockReason.YOUTUBE_SHORTS
+  val isSelectiveFeed = reason != BlockReason.BLOCKED_APP
+
+  val explanation =
+    when (reason) {
+      BlockReason.YOUTUBE_SHORTS ->
+        "YouTube Shorts is blocked during your study session. Normal educational videos, playlists, and search remain available."
+      BlockReason.INSTAGRAM_REELS ->
+        "Instagram Reels is blocked during your study session. Direct messages remain open if Reels-only guard is selected."
+      BlockReason.FACEBOOK_REELS ->
+        "Facebook Reels is blocked during your study session so short videos don't interrupt your concentration."
+      BlockReason.TIKTOK_FEED ->
+        "TikTok short-video feeds are blocked during your study session."
+      BlockReason.BROWSER_SHORT_FORM ->
+        "Short-form entertainment URLs are blocked in the browser while normal educational links stay accessible."
+      BlockReason.BLOCKED_APP ->
+        "$blockedAppLabel is blocked until your focus timer finishes. Return to your study session."
+    }
+
+  val guardedTagText =
+    when (reason) {
+      BlockReason.YOUTUBE_SHORTS -> "GUARDED FEED: YOUTUBE SHORTS"
+      BlockReason.INSTAGRAM_REELS -> "GUARDED FEED: INSTAGRAM REELS"
+      BlockReason.FACEBOOK_REELS -> "GUARDED FEED: FACEBOOK REELS"
+      BlockReason.TIKTOK_FEED -> "GUARDED FEED: TIKTOK FEED"
+      BlockReason.BROWSER_SHORT_FORM -> "GUARDED FEED: SHORT-FORM URL"
+      BlockReason.BLOCKED_APP -> "GUARDED APP: ${blockedAppLabel.uppercase()}"
+    }
 
   Box(
     modifier =
@@ -93,25 +121,39 @@ fun BlockingScreen(
           .fillMaxWidth()
           .verticalScroll(rememberScrollState()),
       horizontalAlignment = Alignment.CenterHorizontally,
-      verticalArrangement = Arrangement.spacedBy(18.dp),
+      verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
+      Surface(
+        shape = MaterialTheme.shapes.small,
+        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)),
+      ) {
+        Text(
+          text = "FOCUS GUARD",
+          style = MaterialTheme.typography.labelMedium,
+          fontWeight = FontWeight.Bold,
+          color = MaterialTheme.colorScheme.primary,
+          modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp).testTag("blocking_brand_badge"),
+        )
+      }
+
       Surface(
         shape = CircleShape,
         color = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f),
-        modifier = Modifier.size(84.dp),
+        modifier = Modifier.size(80.dp),
       ) {
         Box(contentAlignment = Alignment.Center) {
           Icon(
             imageVector = Icons.Rounded.Shield,
             contentDescription = "Focus Guard active shield",
             tint = MaterialTheme.colorScheme.primary,
-            modifier = Modifier.size(42.dp),
+            modifier = Modifier.size(40.dp),
           )
         }
       }
 
       Text(
-        text = "Stay focused. Your study session is still running.",
+        text = "You're here to learn. Stay focused.",
         style = MaterialTheme.typography.headlineMedium,
         color = MaterialTheme.colorScheme.onBackground,
         textAlign = TextAlign.Center,
@@ -119,12 +161,7 @@ fun BlockingScreen(
       )
 
       Text(
-        text =
-          if (isShorts) {
-            "YouTube Shorts is blocked during your study session. Normal educational videos remain available."
-          } else {
-            "$blockedAppLabel is blocked until your focus timer finishes. Return to your study session."
-          },
+        text = explanation,
         style = MaterialTheme.typography.bodyLarge,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
         textAlign = TextAlign.Center,
@@ -137,7 +174,7 @@ fun BlockingScreen(
           verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
           Text(
-            text = if (isShorts) "GUARDED FEED: YOUTUBE SHORTS" else "GUARDED APP: ${blockedAppLabel.uppercase()}",
+            text = guardedTagText,
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.primary,
           )
@@ -148,9 +185,12 @@ fun BlockingScreen(
             modifier = Modifier.testTag("blocking_remaining_timer"),
           )
           Text(
-            text = "remaining in $sessionTitle",
+            text =
+              if (isSelectiveFeed) "remaining in $sessionTitle ($blockedAppLabel)"
+              else "remaining in $sessionTitle",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.Center,
           )
           Spacer(modifier = Modifier.height(4.dp))
           Surface(
@@ -217,7 +257,7 @@ fun BlockingScreen(
           modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
           contentAlignment = Alignment.Center,
         ) {
-          androidx.compose.foundation.layout.Row(
+          Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
           ) {

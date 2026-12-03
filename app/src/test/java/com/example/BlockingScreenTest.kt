@@ -33,7 +33,7 @@ class BlockingScreenTest {
   @get:Rule val composeTestRule = createComposeRule()
 
   @Test
-  fun `blocking screen displays required study message, remaining time, and Return to Study button`() {
+  fun `blocking screen displays required FOCUS GUARD message, remaining time, and Return to Study button`() {
     var returnedToStudy = false
 
     composeTestRule.setContent {
@@ -49,7 +49,9 @@ class BlockingScreenTest {
       }
     }
 
-    composeTestRule.onNodeWithText("Stay focused. Your study session is still running.").performScrollTo().assertIsDisplayed()
+    composeTestRule.onNodeWithTag("blocking_brand_badge").performScrollTo().assertIsDisplayed()
+    composeTestRule.onNodeWithText("FOCUS GUARD").assertIsDisplayed()
+    composeTestRule.onNodeWithText("You're here to learn. Stay focused.").performScrollTo().assertIsDisplayed()
     composeTestRule.onNodeWithTag("blocking_remaining_timer").performScrollTo().assertIsDisplayed()
     composeTestRule.onNodeWithText("01:59:59").assertIsDisplayed()
     composeTestRule.onNodeWithTag("blocking_return_home_button").performScrollTo().assertIsDisplayed().performClick()
@@ -57,14 +59,22 @@ class BlockingScreenTest {
   }
 
   @Test
-  fun `home screen renders Instagram, Facebook, WhatsApp toggles and WhatsApp blocking warning`() {
-    var toggledPkg: String? = null
-    var toggledBlock: Boolean? = null
+  fun `home screen renders Instagram, Facebook, WhatsApp mode controls and WhatsApp blocking warning`() {
+    var updatedPkg: String? = null
+    var updatedMode: AppBlockMode? = null
 
     val installed =
       listOf(
-        InstalledTargetApp(EssentialAppsPolicy.INSTAGRAM_PACKAGE, "Instagram"),
-        InstalledTargetApp(EssentialAppsPolicy.FACEBOOK_PACKAGE, "Facebook"),
+        InstalledTargetApp(
+          EssentialAppsPolicy.INSTAGRAM_PACKAGE,
+          "Instagram",
+          supportsSelectiveReels = true,
+        ),
+        InstalledTargetApp(
+          EssentialAppsPolicy.FACEBOOK_PACKAGE,
+          "Facebook",
+          supportsSelectiveReels = true,
+        ),
         InstalledTargetApp(EssentialAppsPolicy.WHATSAPP_PACKAGE, "WhatsApp"),
       )
     val tracked =
@@ -73,7 +83,7 @@ class BlockingScreenTest {
           packageName = EssentialAppsPolicy.INSTAGRAM_PACKAGE,
           appName = "Instagram",
           category = AppCategory.SOCIAL,
-          blockMode = AppBlockMode.BLOCK,
+          blockMode = AppBlockMode.SMART_REELS_ONLY,
         ),
         TrackedAppEntity(
           packageName = EssentialAppsPolicy.FACEBOOK_PACKAGE,
@@ -101,14 +111,17 @@ class BlockingScreenTest {
             ),
           getAppIcon = { null },
           onSelectPresetMinutes = {},
-          onToggleAppBlock = { pkg, shouldBlock ->
-            toggledPkg = pkg
-            toggledBlock = shouldBlock
+          onSelectStudyMode = {},
+          onSetAppBlockMode = { pkg, mode ->
+            updatedPkg = pkg
+            updatedMode = mode
           },
           onQuickStartSession = {},
+          onEndActiveSession = {},
           onOpenFocusSetup = {},
           onOpenActiveSession = {},
           onOpenAppSelection = {},
+          onOpenSchedule = {},
           onOpenSettings = {},
         )
       }
@@ -119,13 +132,6 @@ class BlockingScreenTest {
       .performScrollToNode(hasTestTag("featured_app_card_${EssentialAppsPolicy.INSTAGRAM_PACKAGE}"))
     composeTestRule
       .onNodeWithTag("featured_app_card_${EssentialAppsPolicy.INSTAGRAM_PACKAGE}")
-      .assertIsDisplayed()
-
-    composeTestRule
-      .onNodeWithTag("home_list")
-      .performScrollToNode(hasTestTag("featured_app_card_${EssentialAppsPolicy.FACEBOOK_PACKAGE}"))
-    composeTestRule
-      .onNodeWithTag("featured_app_card_${EssentialAppsPolicy.FACEBOOK_PACKAGE}")
       .assertIsDisplayed()
 
     composeTestRule
@@ -142,11 +148,14 @@ class BlockingScreenTest {
 
     composeTestRule
       .onNodeWithTag("home_list")
-      .performScrollToNode(hasTestTag("featured_app_switch_${EssentialAppsPolicy.FACEBOOK_PACKAGE}"))
+      .performScrollToNode(hasTestTag("featured_app_card_${EssentialAppsPolicy.FACEBOOK_PACKAGE}"))
     composeTestRule
-      .onNodeWithTag("featured_app_switch_${EssentialAppsPolicy.FACEBOOK_PACKAGE}")
+      .onNodeWithTag("featured_app_card_${EssentialAppsPolicy.FACEBOOK_PACKAGE}")
+      .assertIsDisplayed()
+    composeTestRule
+      .onNodeWithTag("featured_mode_${EssentialAppsPolicy.FACEBOOK_PACKAGE}_SMART_REELS_ONLY")
       .performClick()
-    assertEquals(EssentialAppsPolicy.FACEBOOK_PACKAGE, toggledPkg)
-    assertEquals(true, toggledBlock)
+    assertEquals(EssentialAppsPolicy.FACEBOOK_PACKAGE, updatedPkg)
+    assertEquals(AppBlockMode.SMART_REELS_ONLY, updatedMode)
   }
 }

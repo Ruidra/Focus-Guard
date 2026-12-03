@@ -24,7 +24,9 @@ class BlockingPolicyEngine(
     protectedPackages: Set<String>,
     nowMillis: Long = System.currentTimeMillis(),
   ): BlockingDecision {
-    if (!sessionState.isActive || sessionState.isPaused) return BlockingDecision.Allow
+    if (!sessionState.isActive || sessionState.isPaused || sessionState.isBreakActive) {
+      return BlockingDecision.Allow
+    }
     if (sessionState.remainingMillis(nowMillis) <= 0L) return BlockingDecision.Allow
     if (packageName.isBlank()) return BlockingDecision.Allow
     if (packageName in protectedPackages) return BlockingDecision.Allow

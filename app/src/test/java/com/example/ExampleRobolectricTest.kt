@@ -10,7 +10,6 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
-import androidx.compose.ui.test.performTextReplacement
 import androidx.test.core.app.ApplicationProvider
 import org.junit.Assert.assertEquals
 import org.junit.Rule
@@ -33,7 +32,7 @@ class ExampleRobolectricTest {
   }
 
   @Test
-  fun `onboarding skip navigates to home dashboard, selects 2h duration, and starts focus session`() {
+  fun `onboarding skip navigates to home dashboard, navigates 5 tabs, and runs focus session lifecycle`() {
     composeTestRule.waitUntil(timeoutMillis = 5000L) {
       composeTestRule.onAllNodesWithTag("onboarding_skip_button").fetchSemanticsNodes().isNotEmpty()
     }
@@ -43,6 +42,32 @@ class ExampleRobolectricTest {
       composeTestRule.onAllNodesWithTag("home_start_focus_button").fetchSemanticsNodes().isNotEmpty()
     }
     composeTestRule.onNodeWithTag("home_timer_ring").assertIsDisplayed()
+
+    // Navigate across all 5 primary bottom tabs
+    composeTestRule.onNodeWithTag("nav_apps").performClick()
+    composeTestRule.waitUntil(timeoutMillis = 3000L) {
+      composeTestRule.onAllNodesWithTag("apps_search_input").fetchSemanticsNodes().isNotEmpty()
+    }
+
+    composeTestRule.onNodeWithTag("nav_schedule").performClick()
+    composeTestRule.waitUntil(timeoutMillis = 3000L) {
+      composeTestRule.onAllNodesWithTag("schedule_list").fetchSemanticsNodes().isNotEmpty()
+    }
+
+    composeTestRule.onNodeWithTag("nav_stats").performClick()
+    composeTestRule.waitUntil(timeoutMillis = 3000L) {
+      composeTestRule.onAllNodesWithTag("stats_list").fetchSemanticsNodes().isNotEmpty()
+    }
+
+    composeTestRule.onNodeWithTag("nav_settings").performClick()
+    composeTestRule.waitUntil(timeoutMillis = 3000L) {
+      composeTestRule.onAllNodesWithTag("settings_list").fetchSemanticsNodes().isNotEmpty()
+    }
+
+    composeTestRule.onNodeWithTag("nav_home").performClick()
+    composeTestRule.waitUntil(timeoutMillis = 3000L) {
+      composeTestRule.onAllNodesWithTag("home_start_focus_button").fetchSemanticsNodes().isNotEmpty()
+    }
 
     // Select 30m and 2h presets
     composeTestRule.onNodeWithTag("home_preset_row").performScrollTo().performScrollToNode(hasTestTag("home_preset_30"))
@@ -58,8 +83,8 @@ class ExampleRobolectricTest {
       composeTestRule.onAllNodesWithTag("active_stop_button").fetchSemanticsNodes().isNotEmpty()
     }
     composeTestRule.onNodeWithTag("active_timer_ring").assertIsDisplayed()
-    composeTestRule.onNodeWithText("Start Time").performScrollTo().assertIsDisplayed()
-    composeTestRule.onNodeWithText("End Time").performScrollTo().assertIsDisplayed()
+    composeTestRule.onNodeWithText("Phase Started").performScrollTo().assertIsDisplayed()
+    composeTestRule.onNodeWithText("Phase Ends").performScrollTo().assertIsDisplayed()
     composeTestRule.onNodeWithTag("active_stop_button").performScrollTo().performClick()
 
     composeTestRule.waitUntil(timeoutMillis = 5000L) {

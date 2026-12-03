@@ -65,6 +65,7 @@ import com.example.ui.components.AtmosphericBackdrop
 import com.example.ui.components.EmptyStateCard
 import com.example.ui.components.FocusSurfaceCard
 import com.example.ui.theme.AmberWarning
+import com.example.ui.theme.CoralDanger
 import com.example.ui.theme.EmeraldSuccess
 
 @Composable
@@ -75,6 +76,7 @@ fun AppSelectionScreen(
   onSelectCategory: (AppCategory?) -> Unit,
   onSetAppBlockMode: (String, AppBlockMode) -> Unit,
   onSetAppCategory: (String, AppCategory) -> Unit,
+  onApplyRecommended: () -> Unit,
   onSelectAllDistracting: () -> Unit,
   onAllowAllApps: () -> Unit,
   onApplyProfile: (BlockProfileEntity) -> Unit,
@@ -105,176 +107,175 @@ fun AppSelectionScreen(
 
   AtmosphericBackdrop(modifier = modifier) {
     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
-    LazyColumn(
-      modifier = Modifier.widthIn(max = 600.dp).fillMaxSize(),
-      contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
-      verticalArrangement = Arrangement.spacedBy(14.dp),
-    ) {
-      item {
-        Row(
-          modifier = Modifier.fillMaxWidth(),
-          horizontalArrangement = Arrangement.SpaceBetween,
-          verticalAlignment = Alignment.CenterVertically,
-        ) {
-          Column {
-            Text(
-              text = "App Blocklists",
-              style = MaterialTheme.typography.headlineMedium,
-              color = MaterialTheme.colorScheme.onBackground,
-            )
-            Text(
-              text = "${uiState.blockedApps.size} blocked • Essential calls & SMS stay open",
-              style = MaterialTheme.typography.bodyMedium,
-              color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-          }
-          IconButton(
-            onClick = onRefreshApps,
-            modifier = Modifier.testTag("apps_refresh_button"),
-          ) {
-            Icon(
-              imageVector = Icons.Rounded.Refresh,
-              contentDescription = "Refresh installed applications",
-            )
-          }
-        }
-      }
-
-      if (uiState.isWhatsAppBlocked) {
+      LazyColumn(
+        modifier = Modifier.widthIn(max = 600.dp).fillMaxSize(),
+        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+      ) {
         item {
-          FocusSurfaceCard(
-            borderColor = AmberWarning.copy(alpha = 0.45f),
-            containerColor = AmberWarning.copy(alpha = 0.08f),
-            modifier = Modifier.fillMaxWidth().testTag("apps_whatsapp_warning"),
-          ) {
-            Row(
-              verticalAlignment = Alignment.Top,
-              horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-              Icon(
-                imageVector = Icons.Rounded.Info,
-                contentDescription = "WhatsApp blocking notice",
-                tint = AmberWarning,
-                modifier = Modifier.size(20.dp),
-              )
-              Text(
-                text =
-                  "WhatsApp is set to Block: opening WhatsApp to read or send messages will also be blocked during active sessions. Phone calls & SMS stay available.",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurface,
-              )
-            }
-          }
-        }
-      }
-
-      // Dedicated Smart YouTube Guard Card
-      item {
-        val currentYtMode = youtubeApp?.blockMode ?: AppBlockMode.SMART_YOUTUBE_SHORTS
-        FocusSurfaceCard(modifier = Modifier.fillMaxWidth()) {
-          Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-          ) {
-            Icon(
-              imageVector = Icons.Rounded.SmartDisplay,
-              contentDescription = "YouTube Smart Guard",
-              tint = MaterialTheme.colorScheme.primary,
-            )
-            Column(modifier = Modifier.weight(1f)) {
-              Text(
-                text = "Smart YouTube Control",
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.SemiBold,
-              )
-              Text(
-                text =
-                  "Allow educational videos, search & playlists while blocking YouTube Shorts.",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-              )
-            }
-          }
-          Spacer(modifier = Modifier.height(12.dp))
-          val modes =
-            listOf(
-              AppBlockMode.ALLOW to "Allow All",
-              AppBlockMode.SMART_YOUTUBE_SHORTS to "Block Shorts",
-              AppBlockMode.BLOCK to "Block App",
-            )
-          SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-            modes.forEachIndexed { idx, (mode, label) ->
-              SegmentedButton(
-                selected = currentYtMode == mode,
-                onClick = {
-                  onSetAppBlockMode(EssentialAppsPolicy.YOUTUBE_PACKAGE, mode)
-                },
-                shape = SegmentedButtonDefaults.itemShape(index = idx, count = modes.size),
-                modifier = Modifier.testTag("youtube_mode_${mode.name}"),
-              ) {
-                Text(label, style = MaterialTheme.typography.labelMedium, maxLines = 1)
-              }
-            }
-          }
-        }
-      }
-
-      // Custom Blocklist Profiles Row
-      item {
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
           Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
           ) {
-            Text(
-              text = "Blocklist Profiles",
-              style = MaterialTheme.typography.titleMedium,
-            )
-            TextButton(
-              onClick = { showCreateProfileDialog = true },
-              modifier = Modifier.testTag("apps_save_profile_button"),
+            Column {
+              Text(
+                text = "App Rules",
+                style = MaterialTheme.typography.headlineMedium,
+                color = MaterialTheme.colorScheme.onBackground,
+              )
+              Text(
+                text =
+                  "${uiState.blockedApps.size} blocked • ${uiState.reelsProtectedApps.size} Reels/Feed guarded",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+              )
+            }
+            IconButton(
+              onClick = onRefreshApps,
+              modifier = Modifier.testTag("apps_refresh_button"),
             ) {
               Icon(
-                imageVector = Icons.Rounded.Add,
-                contentDescription = null,
-                modifier = Modifier.size(16.dp),
+                imageVector = Icons.Rounded.Refresh,
+                contentDescription = "Refresh installed applications",
               )
-              Spacer(modifier = Modifier.size(4.dp))
-              Text("Save Current")
             }
           }
+        }
 
-          LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            items(uiState.profiles, key = { it.id }) { profile ->
-              Surface(
-                onClick = { onApplyProfile(profile) },
-                shape = MaterialTheme.shapes.medium,
-                color = MaterialTheme.colorScheme.surfaceVariant,
-                modifier = Modifier.testTag("profile_chip_${profile.id}"),
+        if (uiState.isWhatsAppBlocked) {
+          item {
+            FocusSurfaceCard(
+              borderColor = AmberWarning.copy(alpha = 0.45f),
+              containerColor = AmberWarning.copy(alpha = 0.08f),
+              modifier = Modifier.fillMaxWidth().testTag("apps_whatsapp_warning"),
+            ) {
+              Row(
+                verticalAlignment = Alignment.Top,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
               ) {
-                Row(
-                  modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                  verticalAlignment = Alignment.CenterVertically,
-                  horizontalArrangement = Arrangement.spacedBy(6.dp),
+                Icon(
+                  imageVector = Icons.Rounded.Info,
+                  contentDescription = "WhatsApp blocking notice",
+                  tint = AmberWarning,
+                  modifier = Modifier.size(20.dp),
+                )
+                Text(
+                  text =
+                    "WhatsApp is set to Block: opening WhatsApp to read or send messages will also be blocked during active sessions. Phone calls & SMS stay available.",
+                  style = MaterialTheme.typography.bodyMedium,
+                  color = MaterialTheme.colorScheme.onSurface,
+                )
+              }
+            }
+          }
+        }
+
+        // Dedicated Smart YouTube Guard Card
+        item {
+          val currentYtMode = youtubeApp?.blockMode ?: AppBlockMode.SMART_YOUTUBE_SHORTS
+          FocusSurfaceCard(modifier = Modifier.fillMaxWidth()) {
+            Row(
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+              Icon(
+                imageVector = Icons.Rounded.SmartDisplay,
+                contentDescription = "YouTube Smart Guard",
+                tint = MaterialTheme.colorScheme.primary,
+              )
+              Column(modifier = Modifier.weight(1f)) {
+                Text(
+                  text = "Smart YouTube Control",
+                  style = MaterialTheme.typography.titleMedium,
+                  fontWeight = FontWeight.SemiBold,
+                )
+                Text(
+                  text =
+                    "Allow educational videos, search & playlists while blocking YouTube Shorts.",
+                  style = MaterialTheme.typography.bodyMedium,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+              }
+            }
+            Spacer(modifier = Modifier.height(12.dp))
+            val modes =
+              listOf(
+                AppBlockMode.ALLOW to "Allow All",
+                AppBlockMode.SMART_YOUTUBE_SHORTS to "Block Shorts",
+                AppBlockMode.BLOCK to "Block App",
+              )
+            SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+              modes.forEachIndexed { idx, (mode, label) ->
+                SegmentedButton(
+                  selected = currentYtMode == mode,
+                  onClick = {
+                    onSetAppBlockMode(EssentialAppsPolicy.YOUTUBE_PACKAGE, mode)
+                  },
+                  shape = SegmentedButtonDefaults.itemShape(index = idx, count = modes.size),
+                  modifier = Modifier.testTag("youtube_mode_${mode.name}"),
                 ) {
-                  Icon(
-                    imageVector = Icons.Rounded.Bookmark,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.secondary,
-                    modifier = Modifier.size(16.dp),
-                  )
-                  Text(profile.name, style = MaterialTheme.typography.labelLarge)
-                  if (!profile.isDefault) {
-                    IconButton(
-                      onClick = { onDeleteProfile(profile.id) },
-                      modifier = Modifier.size(20.dp),
-                    ) {
-                      Icon(
-                        imageVector = Icons.Rounded.DeleteOutline,
-                        contentDescription = "Delete profile ${profile.name}",
-                        modifier = Modifier.size(16.dp),
-                      )
+                  Text(label, style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                }
+              }
+            }
+          }
+        }
+
+        // Custom Blocklist Profiles Row
+        item {
+          Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              horizontalArrangement = Arrangement.SpaceBetween,
+              verticalAlignment = Alignment.CenterVertically,
+            ) {
+              Text(text = "Study Profiles", style = MaterialTheme.typography.titleMedium)
+              TextButton(
+                onClick = { showCreateProfileDialog = true },
+                modifier = Modifier.testTag("apps_save_profile_button"),
+              ) {
+                Icon(
+                  imageVector = Icons.Rounded.Add,
+                  contentDescription = null,
+                  modifier = Modifier.size(16.dp),
+                )
+                Spacer(modifier = Modifier.size(4.dp))
+                Text("Save Current")
+              }
+            }
+
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+              items(uiState.profiles, key = { it.id }) { profile ->
+                Surface(
+                  onClick = { onApplyProfile(profile) },
+                  shape = MaterialTheme.shapes.medium,
+                  color = MaterialTheme.colorScheme.surfaceVariant,
+                  modifier = Modifier.testTag("profile_chip_${profile.id}"),
+                ) {
+                  Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                  ) {
+                    Icon(
+                      imageVector = Icons.Rounded.Bookmark,
+                      contentDescription = null,
+                      tint = MaterialTheme.colorScheme.secondary,
+                      modifier = Modifier.size(16.dp),
+                    )
+                    Text(profile.name, style = MaterialTheme.typography.labelLarge)
+                    if (!profile.isDefault) {
+                      IconButton(
+                        onClick = { onDeleteProfile(profile.id) },
+                        modifier = Modifier.size(20.dp),
+                      ) {
+                        Icon(
+                          imageVector = Icons.Rounded.DeleteOutline,
+                          contentDescription = "Delete profile ${profile.name}",
+                          modifier = Modifier.size(16.dp),
+                        )
+                      }
                     }
                   }
                 }
@@ -282,100 +283,106 @@ fun AppSelectionScreen(
             }
           }
         }
-      }
 
-      // Search Bar & Quick Actions
-      item {
-        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-          OutlinedTextField(
-            value = uiState.searchQuery,
-            onValueChange = onSearchQueryChange,
-            placeholder = { Text("Search installed apps or packages...") },
-            leadingIcon = {
-              Icon(imageVector = Icons.Rounded.Search, contentDescription = "Search apps")
-            },
-            trailingIcon = {
-              if (uiState.searchQuery.isNotEmpty()) {
-                IconButton(onClick = { onSearchQueryChange("") }) {
-                  Icon(imageVector = Icons.Rounded.Close, contentDescription = "Clear search")
-                }
-              }
-            },
-            singleLine = true,
-            shape = MaterialTheme.shapes.medium,
-            modifier = Modifier.fillMaxWidth().testTag("apps_search_input"),
-          )
-
-          Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-          ) {
-            OutlinedButton(
-              onClick = onSelectAllDistracting,
-              modifier = Modifier.weight(1f).height(48.dp).testTag("apps_select_distracting_button"),
-              shape = MaterialTheme.shapes.small,
-            ) {
-              Text("Block Distracting", maxLines = 1)
-            }
-            OutlinedButton(
-              onClick = onAllowAllApps,
-              modifier = Modifier.weight(1f).height(48.dp).testTag("apps_allow_all_button"),
-              shape = MaterialTheme.shapes.small,
-            ) {
-              Text("Allow All", maxLines = 1)
-            }
-          }
-        }
-      }
-
-      // Category Filter Chips
-      item {
-        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-          item {
-            FilterChip(
-              selected = uiState.selectedCategory == null,
-              onClick = { onSelectCategory(null) },
-              label = { Text("All (${uiState.apps.size})") },
-              modifier = Modifier.testTag("category_chip_ALL"),
-            )
-          }
-          items(AppCategory.entries) { category ->
-            FilterChip(
-              selected = uiState.selectedCategory == category,
-              onClick = {
-                onSelectCategory(if (uiState.selectedCategory == category) null else category)
-              },
-              label = { Text(category.displayName) },
-              modifier = Modifier.testTag("category_chip_${category.name}"),
-            )
-          }
-        }
-      }
-
-      // Installed Applications List
-      if (filteredApps.isEmpty()) {
+        // Search Bar & Quick Actions
         item {
-          EmptyStateCard(
-            icon = Icons.Rounded.Search,
-            title = "No matching apps found",
-            subtitle = "Try clearing your search query or switching category filters.",
-          )
+          Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            OutlinedTextField(
+              value = uiState.searchQuery,
+              onValueChange = onSearchQueryChange,
+              placeholder = { Text("Search installed apps or packages...") },
+              leadingIcon = {
+                Icon(imageVector = Icons.Rounded.Search, contentDescription = "Search apps")
+              },
+              trailingIcon = {
+                if (uiState.searchQuery.isNotEmpty()) {
+                  IconButton(onClick = { onSearchQueryChange("") }) {
+                    Icon(imageVector = Icons.Rounded.Close, contentDescription = "Clear search")
+                  }
+                }
+              },
+              singleLine = true,
+              shape = MaterialTheme.shapes.medium,
+              modifier = Modifier.fillMaxWidth().testTag("apps_search_input"),
+            )
+
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+              OutlinedButton(
+                onClick = onApplyRecommended,
+                modifier = Modifier.weight(1f).height(48.dp).testTag("apps_recommended_button"),
+                shape = MaterialTheme.shapes.small,
+                contentPadding = PaddingValues(horizontal = 8.dp),
+              ) {
+                Text("Smart Study", maxLines = 1, style = MaterialTheme.typography.labelMedium)
+              }
+              OutlinedButton(
+                onClick = onSelectAllDistracting,
+                modifier =
+                  Modifier.weight(1f).height(48.dp).testTag("apps_select_distracting_button"),
+                shape = MaterialTheme.shapes.small,
+                contentPadding = PaddingValues(horizontal = 8.dp),
+              ) {
+                Text("Block Social", maxLines = 1, style = MaterialTheme.typography.labelMedium)
+              }
+              OutlinedButton(
+                onClick = onAllowAllApps,
+                modifier = Modifier.weight(1f).height(48.dp).testTag("apps_allow_all_button"),
+                shape = MaterialTheme.shapes.small,
+                contentPadding = PaddingValues(horizontal = 8.dp),
+              ) {
+                Text("Allow All", maxLines = 1, style = MaterialTheme.typography.labelMedium)
+              }
+            }
+          }
         }
-      } else {
-        items(filteredApps, key = { it.packageName }) { app ->
-          AppSelectionRow(
-            app = app,
-            iconDrawable = getAppIcon(app.packageName),
-            onToggleBlock = { shouldBlock ->
-              val nextMode =
-                if (shouldBlock) AppBlockMode.BLOCK else AppBlockMode.ALLOW
-              onSetAppBlockMode(app.packageName, nextMode)
-            },
-            onChangeCategory = { newCategory -> onSetAppCategory(app.packageName, newCategory) },
-          )
+
+        // Category Filter Chips
+        item {
+          LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            item {
+              FilterChip(
+                selected = uiState.selectedCategory == null,
+                onClick = { onSelectCategory(null) },
+                label = { Text("All (${uiState.apps.size})") },
+                modifier = Modifier.testTag("category_chip_ALL"),
+              )
+            }
+            items(AppCategory.entries) { category ->
+              FilterChip(
+                selected = uiState.selectedCategory == category,
+                onClick = {
+                  onSelectCategory(if (uiState.selectedCategory == category) null else category)
+                },
+                label = { Text(category.displayName) },
+                modifier = Modifier.testTag("category_chip_${category.name}"),
+              )
+            }
+          }
+        }
+
+        // Installed Applications List
+        if (filteredApps.isEmpty()) {
+          item {
+            EmptyStateCard(
+              icon = Icons.Rounded.Search,
+              title = "No matching apps found",
+              subtitle = "Try clearing your search query or switching category filters.",
+            )
+          }
+        } else {
+          items(filteredApps, key = { it.packageName }) { app ->
+            AppSelectionRow(
+              app = app,
+              iconDrawable = getAppIcon(app.packageName),
+              onSetMode = { nextMode -> onSetAppBlockMode(app.packageName, nextMode) },
+              onChangeCategory = { newCategory -> onSetAppCategory(app.packageName, newCategory) },
+            )
+          }
         }
       }
-    }
     }
   }
 
@@ -394,112 +401,156 @@ fun AppSelectionScreen(
 private fun AppSelectionRow(
   app: TrackedAppEntity,
   iconDrawable: Drawable?,
-  onToggleBlock: (Boolean) -> Unit,
+  onSetMode: (AppBlockMode) -> Unit,
   onChangeCategory: (AppCategory) -> Unit,
 ) {
   var showCategoryMenu by remember { mutableStateOf(false) }
   val isBlocked = app.blockMode == AppBlockMode.BLOCK
   val isSmartShorts = app.blockMode == AppBlockMode.SMART_YOUTUBE_SHORTS
+  val isSmartReels = app.blockMode == AppBlockMode.SMART_REELS_ONLY
+  val supportsReels = EssentialAppsPolicy.supportsSelectiveReels(app.packageName)
 
   FocusSurfaceCard(modifier = Modifier.fillMaxWidth().testTag("app_row_${app.packageName}")) {
-    Row(
-      modifier = Modifier.fillMaxWidth(),
-      verticalAlignment = Alignment.CenterVertically,
-      horizontalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-      AppDrawableIcon(
-        drawable = iconDrawable,
-        contentDescription = "${app.appName} icon",
-        modifier = Modifier.size(44.dp),
-      )
-
-      Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        Text(
-          text = app.appName,
-          style = MaterialTheme.typography.titleMedium,
-          maxLines = 1,
-          overflow = TextOverflow.Ellipsis,
-        )
-        Text(
-          text = app.packageName,
-          style = MaterialTheme.typography.labelSmall,
-          color = MaterialTheme.colorScheme.onSurfaceVariant,
-          maxLines = 1,
-          overflow = TextOverflow.Ellipsis,
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+      ) {
+        AppDrawableIcon(
+          drawable = iconDrawable,
+          contentDescription = "${app.appName} icon",
+          modifier = Modifier.size(44.dp),
         )
 
-        Row(
-          verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-          Box {
-            Surface(
-              onClick = { showCategoryMenu = true },
-              shape = MaterialTheme.shapes.small,
-              color = MaterialTheme.colorScheme.surface,
-            ) {
-              Text(
-                text = app.category.displayName,
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-              )
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+          Text(
+            text = app.appName,
+            style = MaterialTheme.typography.titleMedium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+          )
+          Text(
+            text = app.packageName,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+          )
+
+          Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+          ) {
+            Box {
+              Surface(
+                onClick = { showCategoryMenu = true },
+                shape = MaterialTheme.shapes.small,
+                color = MaterialTheme.colorScheme.surface,
+              ) {
+                Text(
+                  text = app.category.displayName,
+                  style = MaterialTheme.typography.labelSmall,
+                  color = MaterialTheme.colorScheme.primary,
+                  modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                )
+              }
+              DropdownMenu(
+                expanded = showCategoryMenu,
+                onDismissRequest = { showCategoryMenu = false },
+              ) {
+                AppCategory.entries.forEach { cat ->
+                  DropdownMenuItem(
+                    text = { Text(cat.displayName) },
+                    onClick = {
+                      onChangeCategory(cat)
+                      showCategoryMenu = false
+                    },
+                  )
+                }
+              }
             }
-            DropdownMenu(
-              expanded = showCategoryMenu,
-              onDismissRequest = { showCategoryMenu = false },
-            ) {
-              AppCategory.entries.forEach { cat ->
-                DropdownMenuItem(
-                  text = { Text(cat.displayName) },
-                  onClick = {
-                    onChangeCategory(cat)
-                    showCategoryMenu = false
-                  },
+
+            when {
+              app.isSystemEssential -> {
+                Row(
+                  verticalAlignment = Alignment.CenterVertically,
+                  horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                  Icon(
+                    imageVector = Icons.Rounded.Lock,
+                    contentDescription = "Essential communication protected",
+                    tint = EmeraldSuccess,
+                    modifier = Modifier.size(12.dp),
+                  )
+                  Text(
+                    text = "Essential",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = EmeraldSuccess,
+                  )
+                }
+              }
+              isSmartShorts -> {
+                Text(
+                  text = "Shorts Blocked",
+                  style = MaterialTheme.typography.labelSmall,
+                  color = EmeraldSuccess,
+                )
+              }
+              isSmartReels -> {
+                Text(
+                  text = "Reels / Feed Blocked",
+                  style = MaterialTheme.typography.labelSmall,
+                  color = MaterialTheme.colorScheme.primary,
+                )
+              }
+              isBlocked -> {
+                Text(
+                  text = "App Blocked",
+                  style = MaterialTheme.typography.labelSmall,
+                  color = CoralDanger,
                 )
               }
             }
           }
+        }
 
-          if (app.isSystemEssential) {
-            Row(
-              verticalAlignment = Alignment.CenterVertically,
-              horizontalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-              Icon(
-                imageVector = Icons.Rounded.Lock,
-                contentDescription = "Essential communication protected",
-                tint = EmeraldSuccess,
-                modifier = Modifier.size(12.dp),
-              )
-              Text(
-                text = "Essential",
-                style = MaterialTheme.typography.labelSmall,
-                color = EmeraldSuccess,
-              )
-            }
-          } else if (isSmartShorts) {
-            Text(
-              text = "Shorts Blocked",
-              style = MaterialTheme.typography.labelSmall,
-              color = EmeraldSuccess,
-            )
-          }
+        if (app.isSystemEssential) {
+          Text(
+            text = "Allowed",
+            style = MaterialTheme.typography.labelMedium,
+            color = EmeraldSuccess,
+          )
+        } else if (!supportsReels && app.packageName != EssentialAppsPolicy.YOUTUBE_PACKAGE) {
+          Switch(
+            checked = isBlocked,
+            onCheckedChange = { shouldBlock ->
+              onSetMode(if (shouldBlock) AppBlockMode.BLOCK else AppBlockMode.ALLOW)
+            },
+            modifier = Modifier.testTag("app_toggle_${app.packageName}"),
+          )
         }
       }
 
-      if (app.isSystemEssential) {
-        Text(
-          text = "Allowed",
-          style = MaterialTheme.typography.labelMedium,
-          color = EmeraldSuccess,
-        )
-      } else {
-        Switch(
-          checked = isBlocked,
-          onCheckedChange = onToggleBlock,
-          modifier = Modifier.testTag("app_toggle_${app.packageName}"),
-        )
+      if (!app.isSystemEssential && supportsReels) {
+        val modes =
+          listOf(
+            AppBlockMode.ALLOW to "Allow",
+            AppBlockMode.SMART_REELS_ONLY to "Block Reels",
+            AppBlockMode.BLOCK to "Block App",
+          )
+        SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+          modes.forEachIndexed { idx, (mode, label) ->
+            SegmentedButton(
+              selected = app.blockMode == mode,
+              onClick = { onSetMode(mode) },
+              shape = SegmentedButtonDefaults.itemShape(index = idx, count = modes.size),
+              modifier = Modifier.testTag("app_mode_${app.packageName}_${mode.name}"),
+            ) {
+              Text(label, style = MaterialTheme.typography.labelSmall, maxLines = 1)
+            }
+          }
+        }
       }
     }
   }

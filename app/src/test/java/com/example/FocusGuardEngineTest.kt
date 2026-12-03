@@ -6,7 +6,9 @@ import android.content.pm.PackageInfo
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.example.accessibility.DetectionConfidence
+import com.example.accessibility.ShortFormUrlDetector
 import com.example.accessibility.ShortsDetectionConfig
+import com.example.accessibility.SocialReelsDetector
 import com.example.accessibility.UiNodeSnapshot
 import com.example.accessibility.YouTubeShortsDetector
 import com.example.blocking.BlockingDecision
@@ -16,15 +18,24 @@ import com.example.database.BlockReason
 import com.example.database.BlockedAppStat
 import com.example.database.FocusDatabase
 import com.example.database.FocusSessionEntity
+import com.example.database.ScheduledSessionEntity
+import com.example.database.SessionPhase
 import com.example.database.SessionStatus
+import com.example.database.StudyMode
+import com.example.services.ScheduleAlarmScheduler
+import com.example.services.ScheduleConflictDetector
 import com.example.settings.ActiveSessionState
 import com.example.settings.FocusPreferencesRepository
 import com.example.statistics.StatisticsCalculator
+import com.example.statistics.StatisticsCsvExporter
 import com.example.timer.FocusTimerEngine
+import java.util.Calendar
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -37,6 +48,7 @@ import org.robolectric.annotation.Config
 class FocusGuardEngineTest {
 
   private val detector = YouTubeShortsDetector()
+  private val socialReelsDetector = SocialReelsDetector()
   private val policyEngine = BlockingPolicyEngine(cooldownMillis = 1500L)
 
   private fun installMockApp(context: Context, packageName: String, label: String) {
@@ -223,6 +235,83 @@ class FocusGuardEngineTest {
     }
 
   @Test
+  fun `pomodoro focus-break cycle transitions suspend blocking during break and skipBreak advances cycle`() =
+    runTest {
+      val context = ApplicationProvider.getApplicationContext<Context>()
+      val db =
+        Room.inMemoryDatabaseBuilder(context, FocusDatabase::class.java)
+          .allowMainThreadQueries()
+          .build()
+      val prefs = FocusPreferencesRepository(context)
+      try {
+        prefs.resetAllSettingsAndSession()
+        val engine = FocusTimerEngine(context, prefs, db.focusSessionDao())
+        val protectedPackages = EssentialAppsPolicy.getProtectedPackages(context)
+
+        val sessionId =
+          engine.startSession(
+            title = "Pomodoro Physics",
+            goalNote = "2 cycles",
+            durationMinutes = 25,
+            blockedPackages = setOf(EssentialAppsPolicy.INSTAGRAM_PACKAGE),
+            smartYoutubeShortsBlocked = true,
+            strictMode = true,
+            studyMode = StudyMode.POMODORO_25_5,
+            breakMinutes = 5,
+            totalCycles = 2,
+          )
+
+        val focusState = prefs.getActiveSessionOnce()
+        assertEquals(SessionPhase.FOCUS, focusState.currentPhase)
+        assertEquals(1, focusState.currentCycle)
+        assertEquals(2, focusState.totalCycles)
+        assertTrue(
+          policyEngine.evaluateForegroundPackage(
+            EssentialAppsPolicy.INSTAGRAM_PACKAGE,
+            focusState,
+            protectedPackages,
+            System.currentTimeMillis(),
+          ) is BlockingDecision.BlockApp
+        )
+
+        // Expire focus phase -> transitions into BREAK
+        val now = System.currentTimeMillis()
+        prefs.setActiveSession(focusState.copy(endTimeMillis = now - 5_000L))
+        assertTrue(engine.completeExpiredSessionIfNeeded())
+
+        val breakState = prefs.getActiveSessionOnce()
+        assertTrue(breakState.isActive)
+        assertEquals(SessionPhase.BREAK, breakState.currentPhase)
+        assertTrue(breakState.isBreakActive)
+        // Distraction blocking is temporarily suspended during breaks
+        assertEquals(
+          BlockingDecision.Allow,
+          policyEngine.evaluateForegroundPackage(
+            EssentialAppsPolicy.INSTAGRAM_PACKAGE,
+            breakState,
+            protectedPackages,
+            now,
+          ),
+        )
+
+        // Skipping break immediately starts cycle 2 FOCUS
+        assertTrue(engine.skipBreak())
+        val cycle2State = prefs.getActiveSessionOnce()
+        assertEquals(SessionPhase.FOCUS, cycle2State.currentPhase)
+        assertEquals(2, cycle2State.currentCycle)
+
+        // Completing final cycle finalizes Room record as COMPLETED
+        prefs.setActiveSession(cycle2State.copy(endTimeMillis = System.currentTimeMillis() - 2_000L))
+        assertTrue(engine.completeExpiredSessionIfNeeded())
+        assertFalse(prefs.getActiveSessionOnce().isActive)
+        assertEquals(SessionStatus.COMPLETED, db.focusSessionDao().getSessionById(sessionId)?.status)
+      } finally {
+        prefs.resetAllSettingsAndSession()
+        db.close()
+      }
+    }
+
+  @Test
   fun `normal YouTube educational video playback including Like and Remix buttons is never blocked`() {
     val normalVideoTree =
       UiNodeSnapshot(
@@ -363,6 +452,169 @@ class FocusGuardEngineTest {
   }
 
   @Test
+  fun `social reels detector blocks Instagram Reels, Facebook Reels, TikTok feed while keeping messages open`() {
+    val igReels =
+      UiNodeSnapshot(
+        children =
+          listOf(
+            UiNodeSnapshot(viewIdResourceName = "com.instagram.android:id/clips_viewer_view_pager"),
+            UiNodeSnapshot(contentDescription = "Like reel"),
+          )
+      )
+    val igReelsResult = socialReelsDetector.detect(EssentialAppsPolicy.INSTAGRAM_PACKAGE, igReels)
+    assertTrue(igReelsResult.isBlockedShortFeed)
+    assertEquals(BlockReason.INSTAGRAM_REELS, igReelsResult.reason)
+
+    val igDirect =
+      UiNodeSnapshot(
+        children =
+          listOf(
+            UiNodeSnapshot(viewIdResourceName = "com.instagram.android:id/direct_thread"),
+            UiNodeSnapshot(viewIdResourceName = "com.instagram.android:id/message_composer"),
+          )
+      )
+    assertFalse(socialReelsDetector.detect(EssentialAppsPolicy.INSTAGRAM_PACKAGE, igDirect).isBlockedShortFeed)
+
+    val fbReels =
+      UiNodeSnapshot(
+        children = listOf(UiNodeSnapshot(viewIdResourceName = "com.facebook.katana:id/fb_shorts_viewer"))
+      )
+    val fbResult = socialReelsDetector.detect(EssentialAppsPolicy.FACEBOOK_PACKAGE, fbReels)
+    assertTrue(fbResult.isBlockedShortFeed)
+    assertEquals(BlockReason.FACEBOOK_REELS, fbResult.reason)
+
+    val fbFeedPost =
+      UiNodeSnapshot(
+        children =
+          listOf(
+            UiNodeSnapshot(contentDescription = "Home", isSelected = true),
+            UiNodeSnapshot(text = "University Study Group"),
+          )
+      )
+    assertFalse(socialReelsDetector.detect(EssentialAppsPolicy.FACEBOOK_PACKAGE, fbFeedPost).isBlockedShortFeed)
+
+    val tiktokForYou =
+      UiNodeSnapshot(
+        children = listOf(UiNodeSnapshot(text = "For You", isSelected = true))
+      )
+    val ttResult = socialReelsDetector.detect(EssentialAppsPolicy.TIKTOK_PACKAGE, tiktokForYou)
+    assertTrue(ttResult.isBlockedShortFeed)
+    assertEquals(BlockReason.TIKTOK_FEED, ttResult.reason)
+
+    val tiktokInbox =
+      UiNodeSnapshot(
+        children = listOf(UiNodeSnapshot(contentDescription = "Inbox", isSelected = true))
+      )
+    assertFalse(socialReelsDetector.detect(EssentialAppsPolicy.TIKTOK_PACKAGE, tiktokInbox).isBlockedShortFeed)
+  }
+
+  @Test
+  fun `browser URL detector blocks Shorts, Reels, TikTok URLs while keeping educational YouTube links allowed`() {
+    assertEquals(
+      BlockReason.YOUTUBE_SHORTS,
+      ShortFormUrlDetector.inspectUrlText("https://m.youtube.com/shorts/abc123").reason,
+    )
+    assertEquals(
+      BlockReason.INSTAGRAM_REELS,
+      ShortFormUrlDetector.inspectUrlText("https://www.instagram.com/reel/XYZ/").reason,
+    )
+    assertEquals(
+      BlockReason.FACEBOOK_REELS,
+      ShortFormUrlDetector.inspectUrlText("https://www.facebook.com/reel/998877").reason,
+    )
+    assertEquals(
+      BlockReason.TIKTOK_FEED,
+      ShortFormUrlDetector.inspectUrlText("https://www.tiktok.com/@creator/video/1").reason,
+    )
+
+    assertFalse(ShortFormUrlDetector.inspectUrlText("https://www.youtube.com/watch?v=kjBOesZCoqc").isBlockedUrl)
+    assertFalse(ShortFormUrlDetector.inspectUrlText("https://www.youtube.com/playlist?list=PLZHQObOWTQDPD3MizzM2xVFitgF8hE_ab").isBlockedUrl)
+    assertFalse(ShortFormUrlDetector.inspectUrlText("https://m.youtube.com/results?search_query=organic+chemistry").isBlockedUrl)
+    assertFalse(ShortFormUrlDetector.inspectUrlText("https://youtu.be/dQw4w9WgXcQ").isBlockedUrl)
+
+    val chromeTree =
+      UiNodeSnapshot(
+        children =
+          listOf(
+            UiNodeSnapshot(
+              viewIdResourceName = "com.android.chrome:id/url_bar",
+              text = "m.youtube.com/shorts/d2f1a",
+            )
+          )
+      )
+    val match =
+      ShortFormUrlDetector.detectInBrowserTree(
+        packageName = "com.android.chrome",
+        rootNode = chromeTree,
+        blockYoutubeShorts = true,
+        blockSocialReels = true,
+      )
+    assertTrue(match.isBlockedUrl)
+    assertEquals(BlockReason.YOUTUBE_SHORTS, match.reason)
+  }
+
+  @Test
+  fun `schedule conflict detector and alarm computation find overlaps and next occurrence accurately`() {
+    val morning =
+      ScheduledSessionEntity(
+        id = 1L,
+        title = "Morning Biology",
+        hourOfDay = 8,
+        minute = 0,
+        durationMinutes = 120,
+        daysOfWeekCsv = "Mon,Tue,Wed",
+        isEnabled = true,
+      )
+    val overlapping =
+      ScheduleConflictDetector.findConflict(
+        candidateHour = 9,
+        candidateMinute = 30,
+        candidateDurationMinutes = 60,
+        candidateDaysCsv = "Wed,Thu",
+        existingSchedules = listOf(morning),
+      )
+    assertNotNull(overlapping)
+    assertEquals(listOf("Wed"), overlapping?.sharedDays)
+
+    val nonOverlappingDay =
+      ScheduleConflictDetector.findConflict(
+        candidateHour = 9,
+        candidateMinute = 0,
+        candidateDurationMinutes = 60,
+        candidateDaysCsv = "Thu,Fri",
+        existingSchedules = listOf(morning),
+      )
+    assertNull(nonOverlappingDay)
+
+    val nonOverlappingTime =
+      ScheduleConflictDetector.findConflict(
+        candidateHour = 10,
+        candidateMinute = 0,
+        candidateDurationMinutes = 60,
+        candidateDaysCsv = "Mon,Tue",
+        existingSchedules = listOf(morning),
+      )
+    assertNull(nonOverlappingTime)
+
+    val monday7am =
+      Calendar.getInstance().apply {
+        set(Calendar.YEAR, 2026)
+        set(Calendar.MONTH, Calendar.NOVEMBER)
+        set(Calendar.DAY_OF_MONTH, 30) // Monday
+        set(Calendar.HOUR_OF_DAY, 7)
+        set(Calendar.MINUTE, 0)
+        set(Calendar.SECOND, 0)
+        set(Calendar.MILLISECOND, 0)
+      }
+    val nextTrigger = ScheduleAlarmScheduler.computeNextTriggerMillis(morning, monday7am.timeInMillis)
+    assertNotNull(nextTrigger)
+    val triggerCal = Calendar.getInstance().apply { timeInMillis = nextTrigger!! }
+    assertEquals(Calendar.MONDAY, triggerCal.get(Calendar.DAY_OF_WEEK))
+    assertEquals(8, triggerCal.get(Calendar.HOUR_OF_DAY))
+    assertEquals(0, triggerCal.get(Calendar.MINUTE))
+  }
+
+  @Test
   fun `persistent timer calculates remaining time across pauses and expiration`() {
     val start = 1_700_000_000_000L
     val total = 60 * 60_000L
@@ -385,15 +637,16 @@ class FocusGuardEngineTest {
   }
 
   @Test
-  fun `Room database and statistics calculator store and aggregate real sessions`() = runTest {
+  fun `Room database, statistics calculator streaks, Pomodoro metrics, and CSV exporter produce accurate analytics`() = runTest {
     val context = ApplicationProvider.getApplicationContext<Context>()
     val db = Room.inMemoryDatabaseBuilder(context, FocusDatabase::class.java).allowMainThreadQueries().build()
     try {
       val now = 1_700_000_000_000L
+      val dayMillis = 86_400_000L
       db.focusSessionDao()
         .insertSession(
           FocusSessionEntity(
-            title = "Math Exam Prep",
+            title = "Math, Exam Prep",
             goalNote = "Chapter 4",
             durationMinutes = 90,
             startTimeMillis = now - 90 * 60_000L,
@@ -401,22 +654,68 @@ class FocusGuardEngineTest {
             actualEndTimeMillis = now,
             status = SessionStatus.COMPLETED,
             blockedAppsCount = 3,
+            studyModeName = StudyMode.POMODORO_25_5.name,
+          )
+        )
+      db.focusSessionDao()
+        .insertSession(
+          FocusSessionEntity(
+            title = "Yesterday Chemistry",
+            goalNote = "Lab",
+            durationMinutes = 50,
+            startTimeMillis = now - dayMillis,
+            plannedEndTimeMillis = now - dayMillis + 50 * 60_000L,
+            actualEndTimeMillis = now - dayMillis + 50 * 60_000L,
+            status = SessionStatus.COMPLETED,
+            blockedAppsCount = 2,
+            studyModeName = StudyMode.DEEP_50_10.name,
+          )
+        )
+      db.focusSessionDao()
+        .insertSession(
+          FocusSessionEntity(
+            title = "Interrupted Draft",
+            goalNote = "Notes",
+            durationMinutes = 25,
+            startTimeMillis = now - 2 * dayMillis,
+            plannedEndTimeMillis = now - 2 * dayMillis + 25 * 60_000L,
+            actualEndTimeMillis = now - 2 * dayMillis + 10 * 60_000L,
+            status = SessionStatus.CANCELLED,
+            blockedAppsCount = 1,
+            studyModeName = StudyMode.POMODORO_25_5.name,
           )
         )
       val saved = db.focusSessionDao().observeAllSessions().first()
-      assertEquals(1, saved.size)
+      assertEquals(3, saved.size)
 
       val stats =
         StatisticsCalculator.compute(
           sessions = saved,
           topBlockedApps = listOf(BlockedAppStat("com.instagram.android", "Instagram", 4)),
           blockedTodayCount = 4,
+          totalBlockedAllTime = 9,
           nowMillis = now,
         )
       assertEquals(90, stats.todayFocusMinutes)
-      assertEquals(1, stats.completedSessionsCount)
+      assertEquals(150, stats.totalFocusMinutes)
+      assertEquals(150, stats.monthlyFocusMinutes)
+      assertEquals(2, stats.completedSessionsCount)
+      assertEquals(1, stats.interruptedSessionsCount)
+      assertEquals(3, stats.pomodoroTotalCount)
+      assertEquals(2, stats.pomodoroCompletedCount)
+      assertEquals(67, stats.pomodoroCompletionRatePercent)
+      assertEquals(3, stats.currentStreakDays)
+      assertEquals(3, stats.longestStreakDays)
       assertEquals(7, stats.weeklyDailyBreakdown.size)
-      assertEquals(4, stats.topBlockedApps.first().attemptCount)
+      assertEquals(30, stats.monthlyDailyBreakdown.size)
+      assertEquals(28, stats.streakCalendarDays.size)
+      assertEquals(9, stats.totalBlockedAllTime)
+
+      val csv = StatisticsCsvExporter.buildCsv(stats, saved)
+      assertTrue(csv.contains("# Focus Guard Productivity Summary"))
+      assertTrue(csv.contains("Total Focus Minutes,150"))
+      assertTrue(csv.contains("Pomodoro Completion Rate,67%"))
+      assertTrue(csv.contains("\"Math, Exam Prep\""))
     } finally {
       db.close()
     }

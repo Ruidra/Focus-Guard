@@ -17,6 +17,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -35,18 +36,22 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Apps
 import androidx.compose.material.icons.rounded.ArrowForward
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.TouchApp
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -81,6 +86,7 @@ import com.example.ui.theme.MonoFontFamily
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
+import kotlinx.coroutines.delay
 
 @Composable
 fun AtmosphericBackdrop(
@@ -106,7 +112,7 @@ fun AtmosphericBackdrop(
           drawCircle(
             brush =
               Brush.radialGradient(
-                colors = listOf(secondary.copy(alpha = 0.11f), Color.Transparent),
+                colors = listOf(secondary.copy(alpha = 0.10f), Color.Transparent),
                 center = Offset(size.width * 0.88f, size.height * 0.22f),
                 radius = size.maxDimension * 0.45f,
               )
@@ -121,7 +127,7 @@ fun FocusSurfaceCard(
   modifier: Modifier = Modifier,
   onClick: (() -> Unit)? = null,
   borderColor: Color = MaterialTheme.colorScheme.outline.copy(alpha = 0.55f),
-  containerColor: Color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.78f),
+  containerColor: Color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.85f),
   content: @Composable ColumnScope.() -> Unit,
 ) {
   var isHovered by remember { mutableStateOf(false) }
@@ -175,7 +181,8 @@ fun FocusTimerRing(
   subtitle: String,
   isActive: Boolean,
   modifier: Modifier = Modifier,
-  size: Dp = 256.dp,
+  isBreakPhase: Boolean = false,
+  size: Dp = 250.dp,
 ) {
   val animatedProgress by
     animateFloatAsState(
@@ -197,8 +204,8 @@ fun FocusTimerRing(
       label = "pulse_alpha",
     )
 
-  val primary = MaterialTheme.colorScheme.primary
-  val secondary = MaterialTheme.colorScheme.secondary
+  val primary = if (isBreakPhase) EmeraldSuccess else MaterialTheme.colorScheme.primary
+  val secondary = if (isBreakPhase) CyanGlow else MaterialTheme.colorScheme.secondary
   val trackColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.34f)
   val tickColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.25f)
 
@@ -210,7 +217,6 @@ fun FocusTimerRing(
       val topLeft = Offset(pad, pad)
       val radius = arcSize.minDimension / 2f
 
-      // Breathing ambient aura when active
       if (isActive) {
         drawCircle(
           brush =
@@ -222,7 +228,6 @@ fun FocusTimerRing(
         )
       }
 
-      // 60 subtle outer dial ticks
       val outerTickRadius = radius + 11.dp.toPx()
       for (i in 0 until 60) {
         val angleRad = (-90.0 + i * 6.0) * PI / 180.0
@@ -247,7 +252,6 @@ fun FocusTimerRing(
         )
       }
 
-      // Track ring
       drawArc(
         color = trackColor,
         startAngle = -90f,
@@ -280,7 +284,6 @@ fun FocusTimerRing(
         style = Stroke(width = strokeWidth, cap = StrokeCap.Round),
       )
 
-      // Leading tip accent dot when active
       if (isActive) {
         val tipAngleRad = (-90.0 + sweep) * PI / 180.0
         val tipCenter =
@@ -306,7 +309,7 @@ fun FocusTimerRing(
       Text(
         text = subtitle,
         style = MaterialTheme.typography.labelMedium,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        color = if (isBreakPhase) EmeraldSuccess else MaterialTheme.colorScheme.onSurfaceVariant,
         textAlign = TextAlign.Center,
         maxLines = 2,
       )
@@ -319,15 +322,22 @@ fun ActiveSessionMiniBar(
   title: String,
   remainingText: String,
   isPaused: Boolean,
+  isBreak: Boolean = false,
   onClick: () -> Unit,
   modifier: Modifier = Modifier,
 ) {
+  val accent =
+    when {
+      isPaused -> AmberWarning
+      isBreak -> EmeraldSuccess
+      else -> MaterialTheme.colorScheme.primary
+    }
   Surface(
     onClick = onClick,
     modifier = modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp).testTag("mini_active_bar"),
     shape = MaterialTheme.shapes.medium,
-    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.75f),
-    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
+    color = accent.copy(alpha = 0.14f),
+    border = BorderStroke(1.dp, accent.copy(alpha = 0.45f)),
   ) {
     Row(
       modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
@@ -347,9 +357,14 @@ fun ActiveSessionMiniBar(
         )
         Column {
           Text(
-            text = if (isPaused) "$title • Paused" else "$title • Focus Active",
+            text =
+              when {
+                isPaused -> "$title • Paused"
+                isBreak -> "$title • Break Active"
+                else -> "$title • Focus Active"
+              },
             style = MaterialTheme.typography.labelLarge,
-            color = MaterialTheme.colorScheme.onPrimaryContainer,
+            color = MaterialTheme.colorScheme.onBackground,
           )
           Text(
             text = "Tap to return to timer",
@@ -365,13 +380,13 @@ fun ActiveSessionMiniBar(
         Text(
           text = remainingText,
           style = MaterialTheme.typography.titleMedium.copy(fontFamily = MonoFontFamily),
-          color = MaterialTheme.colorScheme.primary,
+          color = accent,
           fontWeight = FontWeight.Bold,
         )
         Icon(
           imageVector = Icons.Rounded.ArrowForward,
           contentDescription = "Open active session",
-          tint = MaterialTheme.colorScheme.primary,
+          tint = accent,
           modifier = Modifier.size(16.dp),
         )
       }
@@ -496,7 +511,6 @@ fun WeeklyFocusChart(
         val topPadding = 10.dp.toPx()
         val usableHeight = (size.height - topPadding).coerceAtLeast(16f)
 
-        // Dashed 60m goal reference line
         val goalRatio = (60f / maxMinutes.toFloat()).coerceIn(0.1f, 0.95f)
         val goalY = size.height - (usableHeight * goalRatio)
         drawLine(
@@ -605,11 +619,36 @@ fun EmptyStateCard(
 @Composable
 fun StrictModeExitDialog(
   recoveryPhrase: String,
+  holdSeconds: Int = 5,
   onDismiss: () -> Unit,
   onConfirmExit: () -> Unit,
 ) {
   var typedPhrase by remember { mutableStateOf("") }
-  val matches = typedPhrase.trim().equals(recoveryPhrase, ignoreCase = true)
+  val phraseMatches = typedPhrase.trim().equals(recoveryPhrase, ignoreCase = true)
+
+  var isHolding by remember { mutableStateOf(false) }
+  var holdProgress by remember { mutableFloatStateOf(if (holdSeconds <= 0) 1f else 0f) }
+
+  LaunchedEffect(isHolding, holdSeconds) {
+    if (holdSeconds <= 0) {
+      holdProgress = 1f
+      return@LaunchedEffect
+    }
+    if (isHolding) {
+      val totalMs = holdSeconds * 1000L
+      val stepMs = 50L
+      var elapsed = (holdProgress * totalMs).toLong()
+      while (isHolding && elapsed < totalMs) {
+        delay(stepMs)
+        elapsed += stepMs
+        holdProgress = (elapsed.toFloat() / totalMs.toFloat()).coerceIn(0f, 1f)
+      }
+    } else if (holdProgress < 1f) {
+      holdProgress = 0f
+    }
+  }
+
+  val canUnlock = phraseMatches && (holdSeconds <= 0 || holdProgress >= 1f)
 
   AlertDialog(
     onDismissRequest = onDismiss,
@@ -628,7 +667,7 @@ fun StrictModeExitDialog(
           color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         Text(
-          text = "To end this session early, type the recovery phrase: $recoveryPhrase",
+          text = "1. Type recovery phrase: $recoveryPhrase",
           style = MaterialTheme.typography.bodyMedium,
           fontWeight = FontWeight.SemiBold,
         )
@@ -639,12 +678,78 @@ fun StrictModeExitDialog(
           singleLine = true,
           modifier = Modifier.fillMaxWidth().testTag("strict_recovery_input"),
         )
+        if (holdSeconds > 0) {
+          Text(
+            text = "2. Press & hold unlock bar for ${holdSeconds}s:",
+            style = MaterialTheme.typography.bodyMedium,
+            fontWeight = FontWeight.SemiBold,
+          )
+          Surface(
+            shape = MaterialTheme.shapes.medium,
+            color =
+              if (holdProgress >= 1f) EmeraldSuccess.copy(alpha = 0.16f)
+              else CoralDanger.copy(alpha = 0.12f),
+            border =
+              BorderStroke(
+                1.dp,
+                if (holdProgress >= 1f) EmeraldSuccess else CoralDanger.copy(alpha = 0.45f),
+              ),
+            modifier =
+              Modifier
+                .fillMaxWidth()
+                .height(48.dp)
+                .pointerInput(holdSeconds) {
+                  detectTapGestures(
+                    onPress = {
+                      isHolding = true
+                      tryAwaitRelease()
+                      isHolding = false
+                    }
+                  )
+                }
+                .testTag("strict_recovery_hold_bar"),
+          ) {
+            Column(
+              modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp),
+              verticalArrangement = Arrangement.Center,
+              horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+              Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+              ) {
+                Icon(
+                  imageVector = Icons.Rounded.TouchApp,
+                  contentDescription = null,
+                  tint = if (holdProgress >= 1f) EmeraldSuccess else CoralDanger,
+                  modifier = Modifier.size(16.dp),
+                )
+                Text(
+                  text =
+                    when {
+                      holdProgress >= 1f -> "Hold Verified — Ready to Exit"
+                      isHolding -> "Keep Holding..."
+                      else -> "Hold Here for ${holdSeconds}s"
+                    },
+                  style = MaterialTheme.typography.labelLarge,
+                  color = if (holdProgress >= 1f) EmeraldSuccess else CoralDanger,
+                )
+              }
+              Spacer(modifier = Modifier.height(4.dp))
+              LinearProgressIndicator(
+                progress = { holdProgress },
+                color = if (holdProgress >= 1f) EmeraldSuccess else CoralDanger,
+                modifier = Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(50)),
+              )
+            }
+          }
+        }
       }
     },
     confirmButton = {
       Button(
         onClick = onConfirmExit,
-        enabled = matches,
+        enabled = canUnlock,
         colors = ButtonDefaults.buttonColors(containerColor = CoralDanger),
         modifier = Modifier.testTag("strict_recovery_confirm_button"),
       ) {

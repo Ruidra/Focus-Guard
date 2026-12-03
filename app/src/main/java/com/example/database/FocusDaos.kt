@@ -100,6 +100,9 @@ interface BlockedAttemptDao {
   )
   fun observeTopBlockedApps(): Flow<List<BlockedAppStat>>
 
+  @Query("SELECT COUNT(*) FROM blocked_attempts")
+  fun observeTotalBlockedCount(): Flow<Int>
+
   @Query("SELECT COUNT(*) FROM blocked_attempts WHERE timestampMillis >= :sinceMillis")
   fun observeBlockedCountSince(sinceMillis: Long): Flow<Int>
 
@@ -114,6 +117,12 @@ interface BlockedAttemptDao {
 interface ScheduledSessionDao {
   @Query("SELECT * FROM scheduled_sessions ORDER BY hourOfDay ASC, minute ASC")
   fun observeSchedules(): Flow<List<ScheduledSessionEntity>>
+
+  @Query("SELECT * FROM scheduled_sessions WHERE isEnabled = 1")
+  suspend fun getEnabledSchedulesOnce(): List<ScheduledSessionEntity>
+
+  @Query("SELECT * FROM scheduled_sessions WHERE id = :id LIMIT 1")
+  suspend fun getScheduleById(id: Long): ScheduledSessionEntity?
 
   @Insert(onConflict = OnConflictStrategy.REPLACE)
   suspend fun insertSchedule(schedule: ScheduledSessionEntity): Long

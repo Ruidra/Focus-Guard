@@ -21,6 +21,7 @@ import androidx.compose.material.icons.rounded.AccessibilityNew
 import androidx.compose.material.icons.rounded.BatteryChargingFull
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.DeleteForever
+import androidx.compose.material.icons.rounded.HealthAndSafety
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.PrivacyTip
 import androidx.compose.material.icons.rounded.QueryStats
@@ -30,15 +31,18 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -61,17 +65,23 @@ import com.example.ui.components.FocusSurfaceCard
 import com.example.ui.components.StatusPill
 import com.example.ui.theme.CoralDanger
 import com.example.utils.TimeFormatters
+import kotlin.math.roundToInt
 
 @Composable
 fun SettingsScreen(
   uiState: FocusUiState,
   onSetThemeMode: (ThemeMode) -> Unit,
   onSetDefaultDuration: (Int) -> Unit,
+  onSetDailyGoalMinutes: (Int) -> Unit,
   onSetNotificationsEnabled: (Boolean) -> Unit,
+  onSetNotificationPreferences: (Boolean, Boolean, Boolean, Boolean) -> Unit,
   onSetSmartYoutubeShorts: (Boolean) -> Unit,
+  onSetSmartSocialReels: (Boolean) -> Unit,
+  onSetSmartBrowserShorts: (Boolean) -> Unit,
   onSetYoutubeAutoBack: (Boolean) -> Unit,
   onSetYoutubeStrictFallback: (Boolean) -> Unit,
   onSetStrictModeDefault: (Boolean) -> Unit,
+  onSetStrictRecoveryConfig: (String, Int) -> Unit,
   onRefreshPermissions: () -> Unit,
   onResetAllData: () -> Unit,
   onOpenPrivacyAndAbout: () -> Unit,
@@ -80,6 +90,13 @@ fun SettingsScreen(
   val context = LocalContext.current
   val lifecycleOwner = LocalLifecycleOwner.current
   var showResetDialog by remember { mutableStateOf(false) }
+
+  var phraseDraft by remember(uiState.settings.strictRecoveryPhrase) {
+    mutableStateOf(uiState.settings.strictRecoveryPhrase)
+  }
+  var holdSlider by remember(uiState.settings.strictEmergencyHoldSeconds) {
+    mutableFloatStateOf(uiState.settings.strictEmergencyHoldSeconds.toFloat())
+  }
 
   DisposableEffect(lifecycleOwner) {
     val observer = LifecycleEventObserver { _, event ->
@@ -98,7 +115,7 @@ fun SettingsScreen(
   AtmosphericBackdrop(modifier = modifier) {
     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
       LazyColumn(
-        modifier = Modifier.widthIn(max = 600.dp).fillMaxSize(),
+        modifier = Modifier.widthIn(max = 600.dp).fillMaxSize().testTag("settings_list"),
         contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
       ) {
@@ -110,18 +127,18 @@ fun SettingsScreen(
               modifier = Modifier.testTag("settings_title"),
             )
             Text(
-              text = "Configure blocking rules, YouTube Shorts guard, and device permissions.",
+              text = "Customize themes, smart Shorts/Reels filters, alerts, and protection diagnostics.",
               style = MaterialTheme.typography.bodyMedium,
               color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
           }
         }
 
-        // Theme & Default Duration
+        // Appearance, Daily Focus Goal & Default Duration
         item {
           FocusSurfaceCard(modifier = Modifier.fillMaxWidth()) {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-              Text(text = "Appearance", style = MaterialTheme.typography.titleMedium)
+              Text(text = "Appearance & Goals", style = MaterialTheme.typography.titleMedium)
               SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
                 ThemeMode.entries.forEachIndexed { idx, mode ->
                   SegmentedButton(
@@ -137,7 +154,23 @@ fun SettingsScreen(
               }
 
               Spacer(modifier = Modifier.height(4.dp))
-              Text(text = "Default Focus Duration", style = MaterialTheme.typography.titleMedium)
+              Text(text = "Daily Study Goal", style = MaterialTheme.typography.titleSmall)
+              val goals = listOf(60, 120, 180, 240)
+              SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                goals.forEachIndexed { idx, mins ->
+                  SegmentedButton(
+                    selected = uiState.settings.dailyGoalMinutes == mins,
+                    onClick = { onSetDailyGoalMinutes(mins) },
+                    shape = SegmentedButtonDefaults.itemShape(index = idx, count = goals.size),
+                    modifier = Modifier.testTag("settings_goal_$mins"),
+                  ) {
+                    Text(TimeFormatters.formatDurationMinutes(mins), maxLines = 1)
+                  }
+                }
+              }
+
+              Spacer(modifier = Modifier.height(4.dp))
+              Text(text = "Default Session Duration", style = MaterialTheme.typography.titleSmall)
               val durations = listOf(25, 45, 60, 90, 120)
               SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
                 durations.forEachIndexed { idx, mins ->
@@ -156,32 +189,45 @@ fun SettingsScreen(
           }
         }
 
-        // Smart YouTube Shorts Blocking Config + Supported Versions & Limitations
+        // Smart Shorts & Reels Detection Config
         item {
           FocusSurfaceCard(modifier = Modifier.fillMaxWidth()) {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
               Text(
-                text = "Smart YouTube Shorts Engine",
+                text = "Smart Shorts & Reels Blocker",
                 style = MaterialTheme.typography.titleMedium,
               )
               ToggleSettingRow(
-                title = "Block YouTube Shorts Only",
-                subtitle = "Keeps normal educational videos, search, and playlists open.",
+                title = "YouTube Shorts Blocker",
+                subtitle = "Blocks Shorts feed while allowing educational videos, playlists & search.",
                 checked = uiState.settings.smartYoutubeShortsEnabled,
                 onCheckedChange = onSetSmartYoutubeShorts,
                 testTag = "settings_smart_youtube_switch",
               )
               ToggleSettingRow(
-                title = "Auto-Navigate Back from Shorts",
-                subtitle = "Exits the Shorts reel screen before showing the Focus Guard screen.",
+                title = "Social Media Reels & TikTok Blocker",
+                subtitle = "Blocks Instagram Reels, Facebook Reels & TikTok feed when in Reels mode.",
+                checked = uiState.settings.smartSocialReelsEnabled,
+                onCheckedChange = onSetSmartSocialReels,
+                testTag = "settings_smart_reels_switch",
+              )
+              ToggleSettingRow(
+                title = "Browser Short-Form URL Blocker",
+                subtitle = "Blocks /shorts, /reels, and tiktok.com URLs inside mobile browsers.",
+                checked = uiState.settings.smartBrowserShortsEnabled,
+                onCheckedChange = onSetSmartBrowserShorts,
+                testTag = "settings_smart_browser_switch",
+              )
+              ToggleSettingRow(
+                title = "Auto-Navigate Back from Feeds",
+                subtitle = "Automatically exits the Shorts/Reels screen before showing Focus Guard.",
                 checked = uiState.settings.youtubeShortsAutoBack,
                 onCheckedChange = onSetYoutubeAutoBack,
                 testTag = "settings_youtube_autoback_switch",
               )
               ToggleSettingRow(
                 title = "Strict Fallback on Unrecognized Reels",
-                subtitle =
-                  "Increases Shorts sensitivity while still protecting standard long-form watch pages.",
+                subtitle = "Increases Shorts sensitivity while still protecting standard watch pages.",
                 checked = uiState.settings.youtubeShortsStrictFallback,
                 onCheckedChange = onSetYoutubeStrictFallback,
                 testTag = "settings_youtube_strict_fallback_switch",
@@ -195,39 +241,164 @@ fun SettingsScreen(
           }
         }
 
-        // Notifications & Strict Mode Default
+        // Granular Notifications
         item {
           FocusSurfaceCard(modifier = Modifier.fillMaxWidth()) {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-              Text(text = "Focus Behavior", style = MaterialTheme.typography.titleMedium)
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+              Text(text = "Notifications", style = MaterialTheme.typography.titleMedium)
               ToggleSettingRow(
-                title = "Session Notifications",
-                subtitle = "Show live timer and completion alerts.",
+                title = "Master Notifications",
+                subtitle = "Live session timer notification & completion alerts.",
                 checked = uiState.settings.notificationsEnabled,
                 onCheckedChange = onSetNotificationsEnabled,
                 testTag = "settings_notifications_switch",
               )
-              ToggleSettingRow(
-                title = "Default to Strict Focus Mode",
-                subtitle =
-                  "Require recovery phrase \"${uiState.settings.strictRecoveryPhrase}\" to exit early.",
-                checked = uiState.settings.strictModeDefault,
-                onCheckedChange = onSetStrictModeDefault,
-                testTag = "settings_strict_default_switch",
-              )
+              if (uiState.settings.notificationsEnabled) {
+                ToggleSettingRow(
+                  title = "Study Session Started",
+                  subtitle = "Notify when a manual or scheduled session begins.",
+                  checked = uiState.settings.notifySessionStarted,
+                  onCheckedChange = { v ->
+                    onSetNotificationPreferences(
+                      v,
+                      uiState.settings.notifyBreaks,
+                      uiState.settings.notifyDistractionBlocked,
+                      uiState.settings.notifySessionComplete,
+                    )
+                  },
+                  testTag = "settings_notify_started_switch",
+                )
+                ToggleSettingRow(
+                  title = "Break Started & Finished",
+                  subtitle = "Notify when Pomodoro or interval breaks start and end.",
+                  checked = uiState.settings.notifyBreaks,
+                  onCheckedChange = { v ->
+                    onSetNotificationPreferences(
+                      uiState.settings.notifySessionStarted,
+                      v,
+                      uiState.settings.notifyDistractionBlocked,
+                      uiState.settings.notifySessionComplete,
+                    )
+                  },
+                  testTag = "settings_notify_breaks_switch",
+                )
+                ToggleSettingRow(
+                  title = "Distraction Blocked",
+                  subtitle = "Quiet notification when a blocked feed or app is intercepted.",
+                  checked = uiState.settings.notifyDistractionBlocked,
+                  onCheckedChange = { v ->
+                    onSetNotificationPreferences(
+                      uiState.settings.notifySessionStarted,
+                      uiState.settings.notifyBreaks,
+                      v,
+                      uiState.settings.notifySessionComplete,
+                    )
+                  },
+                  testTag = "settings_notify_blocked_switch",
+                )
+                ToggleSettingRow(
+                  title = "Session Completed",
+                  subtitle = "Celebrate completion when the focus timer reaches zero.",
+                  checked = uiState.settings.notifySessionComplete,
+                  onCheckedChange = { v ->
+                    onSetNotificationPreferences(
+                      uiState.settings.notifySessionStarted,
+                      uiState.settings.notifyBreaks,
+                      uiState.settings.notifyDistractionBlocked,
+                      v,
+                    )
+                  },
+                  testTag = "settings_notify_complete_switch",
+                )
+              }
             }
           }
         }
 
-        // System Permissions & Battery Guidance
+        // Strict Mode & Emergency Access Configuration
         item {
           FocusSurfaceCard(modifier = Modifier.fillMaxWidth()) {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+              Text(text = "Strict Mode & Emergency Access", style = MaterialTheme.typography.titleMedium)
+              ToggleSettingRow(
+                title = "Default to Strict Focus Mode",
+                subtitle = "Disables Pause and requires phrase + hold confirmation to exit early.",
+                checked = uiState.settings.strictModeDefault,
+                onCheckedChange = onSetStrictModeDefault,
+                testTag = "settings_strict_default_switch",
+              )
+              OutlinedTextField(
+                value = phraseDraft,
+                onValueChange = { phraseDraft = it.take(32) },
+                label = { Text("Emergency Recovery Phrase") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth().testTag("settings_strict_phrase_input"),
+              )
+              val holdInt = holdSlider.roundToInt().coerceIn(0, 15)
               Text(
-                text = "Android Permissions & Reliability",
-                style = MaterialTheme.typography.titleMedium,
+                text = "Emergency Hold-to-Unlock Duration: ${holdInt}s",
+                style = MaterialTheme.typography.bodyMedium,
+              )
+              Slider(
+                value = holdSlider,
+                onValueChange = { holdSlider = it },
+                valueRange = 0f..15f,
+                steps = 14,
+                modifier = Modifier.fillMaxWidth().testTag("settings_strict_hold_slider"),
+              )
+              OutlinedButton(
+                onClick = { onSetStrictRecoveryConfig(phraseDraft, holdInt) },
+                modifier = Modifier.fillMaxWidth().height(48.dp).testTag("settings_strict_save_button"),
+                shape = MaterialTheme.shapes.small,
+              ) {
+                Text("Save Strict Emergency Rules")
+              }
+            }
+          }
+        }
+
+        // Protection & System Diagnostics Card
+        item {
+          FocusSurfaceCard(modifier = Modifier.fillMaxWidth().testTag("settings_diagnostics_card")) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+              Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+              ) {
+                Icon(
+                  imageVector = Icons.Rounded.HealthAndSafety,
+                  contentDescription = "System Diagnostics",
+                  tint = MaterialTheme.colorScheme.primary,
+                )
+                Text(text = "Protection & Battery Diagnostics", style = MaterialTheme.typography.titleMedium)
+              }
+
+              val diag = uiState.diagnostics
+              val lastCheckLabel =
+                if (diag.lastSuccessfulCheckMillis > 0L)
+                  TimeFormatters.formatTimeOfDay(diag.lastSuccessfulCheckMillis)
+                else "Standby"
+
+              DiagnosticRow(
+                label = "Monitor Foreground Service",
+                value = if (diag.monitorServiceActive) "Running" else "Standby",
+              )
+              DiagnosticRow(
+                label = "Active Schedules",
+                value =
+                  "${uiState.schedules.count { it.isEnabled }} enabled" +
+                    (uiState.nextSchedule?.let { " • Next: ${it.formattedTime}" } ?: ""),
+              )
+              DiagnosticRow(
+                label = "Last Successful Service Check",
+                value = "$lastCheckLabel (${diag.accessibilityEventsInspected} scans)",
+              )
+              DiagnosticRow(
+                label = "Last Guard Event",
+                value = diag.lastEventNote,
               )
 
+              Spacer(modifier = Modifier.height(4.dp))
               PermissionActionRow(
                 icon = Icons.Rounded.AccessibilityNew,
                 title = "Accessibility Service",
@@ -287,6 +458,12 @@ fun SettingsScreen(
                 },
                 testTag = "settings_battery_row",
               )
+              Text(
+                text =
+                  "Battery tip (Android 8.1 / Samsung): Add only Focus Guard to 'Unmonitored / Unrestricted apps' in Battery settings rather than turning off global device battery saving.",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+              )
             }
           }
         }
@@ -317,7 +494,7 @@ fun SettingsScreen(
                     style = MaterialTheme.typography.titleMedium,
                   )
                   Text(
-                    text = "Local-only processing, Accessibility scope & YouTube coverage",
+                    text = "Local-only storage, zero network tracking & permissions scope",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                   )
@@ -355,7 +532,7 @@ fun SettingsScreen(
       title = { Text("Reset Local Data?") },
       text = {
         Text(
-          "This clears all local focus history, blocked attempt counts, custom profiles, and resets settings to defaults."
+          "This clears all local focus history, blocked attempt counts, schedules, profiles, and resets settings to defaults."
         )
       },
       confirmButton = {
@@ -373,6 +550,27 @@ fun SettingsScreen(
       dismissButton = {
         TextButton(onClick = { showResetDialog = false }) { Text("Cancel") }
       },
+    )
+  }
+}
+
+@Composable
+private fun DiagnosticRow(label: String, value: String) {
+  Row(
+    modifier = Modifier.fillMaxWidth(),
+    horizontalArrangement = Arrangement.SpaceBetween,
+    verticalAlignment = Alignment.CenterVertically,
+  ) {
+    Text(
+      text = label,
+      style = MaterialTheme.typography.labelMedium,
+      color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+    Text(
+      text = value,
+      style = MaterialTheme.typography.labelMedium,
+      fontWeight = FontWeight.Medium,
+      color = MaterialTheme.colorScheme.onSurface,
     )
   }
 }

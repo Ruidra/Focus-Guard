@@ -21,10 +21,12 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Block
+import androidx.compose.material.icons.rounded.Coffee
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PhoneInTalk
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SmartDisplay
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material3.AlertDialog
@@ -73,6 +75,7 @@ fun ActiveFocusScreen(
   uiState: FocusUiState,
   onPause: () -> Unit,
   onResume: () -> Unit,
+  onSkipBreak: () -> Unit,
   onStopSession: () -> Unit,
   onBackToHome: () -> Unit,
 ) {
@@ -85,6 +88,14 @@ fun ActiveFocusScreen(
     remember(uiState.apps, session.blockedPackages) {
       val nameMap = uiState.apps.associateBy({ it.packageName }, { it.appName })
       session.blockedPackages.map { pkg ->
+        nameMap[pkg] ?: pkg.substringAfterLast('.').replaceFirstChar { it.uppercase() }
+      }.sorted()
+    }
+
+  val reelsAppNames =
+    remember(uiState.apps, session.reelsOnlyPackages) {
+      val nameMap = uiState.apps.associateBy({ it.packageName }, { it.appName })
+      session.reelsOnlyPackages.map { pkg ->
         nameMap[pkg] ?: pkg.substringAfterLast('.').replaceFirstChar { it.uppercase() }
       }.sorted()
     }
@@ -129,30 +140,66 @@ fun ActiveFocusScreen(
               contentDescription = "Back to dashboard",
             )
           }
-          Surface(
-            shape = MaterialTheme.shapes.small,
-            color =
-              if (session.strictMode) AmberWarning.copy(alpha = 0.16f)
-              else MaterialTheme.colorScheme.primary.copy(alpha = 0.16f),
-          ) {
-            Row(
-              modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-              verticalAlignment = Alignment.CenterVertically,
-              horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-              if (session.strictMode) {
-                Icon(
-                  imageVector = Icons.Rounded.Lock,
-                  contentDescription = "Strict mode active",
-                  tint = AmberWarning,
-                  modifier = Modifier.size(14.dp),
+
+          Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (session.totalCycles > 1) {
+              Surface(
+                shape = MaterialTheme.shapes.small,
+                color = MaterialTheme.colorScheme.surfaceVariant,
+              ) {
+                Text(
+                  text = "Cycle ${session.currentCycle}/${session.totalCycles}",
+                  style = MaterialTheme.typography.labelMedium.copy(fontFamily = MonoFontFamily),
+                  modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp).testTag("active_cycle_badge"),
                 )
               }
-              Text(
-                text = if (session.strictMode) "Strict Mode" else "Focus Active",
-                style = MaterialTheme.typography.labelMedium,
-                color = if (session.strictMode) AmberWarning else MaterialTheme.colorScheme.primary,
-              )
+            }
+
+            Surface(
+              shape = MaterialTheme.shapes.small,
+              color =
+                when {
+                  session.isBreakActive -> EmeraldSuccess.copy(alpha = 0.16f)
+                  session.strictMode -> AmberWarning.copy(alpha = 0.16f)
+                  else -> MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
+                },
+            ) {
+              Row(
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+              ) {
+                if (session.isBreakActive) {
+                  Icon(
+                    imageVector = Icons.Rounded.Coffee,
+                    contentDescription = "Break active",
+                    tint = EmeraldSuccess,
+                    modifier = Modifier.size(14.dp),
+                  )
+                } else if (session.strictMode) {
+                  Icon(
+                    imageVector = Icons.Rounded.Lock,
+                    contentDescription = "Strict mode active",
+                    tint = AmberWarning,
+                    modifier = Modifier.size(14.dp),
+                  )
+                }
+                Text(
+                  text =
+                    when {
+                      session.isBreakActive -> "Break Active"
+                      session.strictMode -> "Strict Mode"
+                      else -> "Focus Active"
+                    },
+                  style = MaterialTheme.typography.labelMedium,
+                  color =
+                    when {
+                      session.isBreakActive -> EmeraldSuccess
+                      session.strictMode -> AmberWarning
+                      else -> MaterialTheme.colorScheme.primary
+                    },
+                )
+              }
             }
           }
         }
@@ -162,14 +209,17 @@ fun ActiveFocusScreen(
           verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
           Text(
-            text = session.title,
+            text = if (session.isBreakActive) "Earned Break — ${session.title}" else session.title,
             style = MaterialTheme.typography.headlineMedium,
             color = MaterialTheme.colorScheme.onBackground,
             textAlign = TextAlign.Center,
             modifier = Modifier.testTag("active_session_title"),
           )
           Text(
-            text = session.goalNote,
+            text =
+              if (session.isBreakActive)
+                "App blocking is paused until your break finishes."
+              else session.goalNote,
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center,
@@ -180,10 +230,14 @@ fun ActiveFocusScreen(
           progress = uiState.liveTimer.progressFraction,
           timeText = TimeFormatters.formatCountdown(uiState.liveTimer.remainingMillis),
           subtitle =
-            if (session.isPaused) "Session Paused • $progressPct% complete"
-            else "$progressPct% complete",
+            when {
+              session.isBreakActive -> "Break • $progressPct% complete"
+              session.isPaused -> "Session Paused • $progressPct% complete"
+              else -> "$progressPct% complete"
+            },
           isActive = session.isActive && !session.isPaused,
-          size = 256.dp,
+          isBreakPhase = session.isBreakActive,
+          size = 250.dp,
           modifier = Modifier.testTag("active_timer_ring"),
         )
 
@@ -196,31 +250,32 @@ fun ActiveFocusScreen(
             ) {
               Column {
                 Text(
-                  text = "Start Time",
+                  text = "Phase Started",
                   style = MaterialTheme.typography.labelSmall,
                   color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 Text(
-                  text = TimeFormatters.formatTimeOfDay(session.startTimeMillis),
+                  text = TimeFormatters.formatTimeOfDay(session.phaseStartTimeMillis.takeIf { it > 0 } ?: session.startTimeMillis),
                   style = MaterialTheme.typography.titleMedium.copy(fontFamily = MonoFontFamily),
                 )
               }
               Column(horizontalAlignment = Alignment.End) {
                 Text(
-                  text = "End Time",
+                  text = if (session.isBreakActive) "Focus Resumes" else "Phase Ends",
                   style = MaterialTheme.typography.labelSmall,
                   color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 Text(
                   text = TimeFormatters.formatTimeOfDay(session.endTimeMillis),
                   style = MaterialTheme.typography.titleMedium.copy(fontFamily = MonoFontFamily),
-                  color = MaterialTheme.colorScheme.primary,
+                  color = if (session.isBreakActive) EmeraldSuccess else MaterialTheme.colorScheme.primary,
                 )
               }
             }
 
             LinearProgressIndicator(
               progress = { uiState.liveTimer.progressFraction.coerceIn(0f, 1f) },
+              color = if (session.isBreakActive) EmeraldSuccess else MaterialTheme.colorScheme.primary,
               modifier = Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(50)),
             )
 
@@ -252,7 +307,7 @@ fun ActiveFocusScreen(
                 )
               }
               Text(
-                text = "${session.blockedAttemptsCount} blocked today",
+                text = "${session.blockedAttemptsCount} blocked in session",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
               )
@@ -260,7 +315,7 @@ fun ActiveFocusScreen(
           }
         }
 
-        // Selected Blocked Applications List
+        // Guarded Apps & Feeds
         FocusSurfaceCard(modifier = Modifier.fillMaxWidth()) {
           Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(
@@ -269,19 +324,19 @@ fun ActiveFocusScreen(
             ) {
               Icon(
                 imageVector = Icons.Rounded.Block,
-                contentDescription = "Selected blocked applications",
+                contentDescription = "Selected guarded apps",
                 tint = CoralDanger,
                 modifier = Modifier.size(18.dp),
               )
               Text(
-                text = "Blocked Applications (${blockedAppNames.size})",
+                text = "Blocked Apps (${blockedAppNames.size}) & Reels (${reelsAppNames.size})",
                 style = MaterialTheme.typography.titleMedium,
               )
             }
 
-            if (blockedAppNames.isEmpty()) {
+            if (blockedAppNames.isEmpty() && reelsAppNames.isEmpty()) {
               Text(
-                text = "No full applications blocked for this session.",
+                text = "Smart Shorts & Browser URL guards active.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
               )
@@ -299,6 +354,19 @@ fun ActiveFocusScreen(
                       text = appName,
                       style = MaterialTheme.typography.labelMedium,
                       color = CoralDanger,
+                      modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                    )
+                  }
+                }
+                reelsAppNames.forEach { appName ->
+                  Surface(
+                    shape = MaterialTheme.shapes.small,
+                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
+                  ) {
+                    Text(
+                      text = "$appName Reels",
+                      style = MaterialTheme.typography.labelMedium,
+                      color = MaterialTheme.colorScheme.primary,
                       modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
                     )
                   }
@@ -330,7 +398,21 @@ fun ActiveFocusScreen(
           modifier = Modifier.fillMaxWidth(),
           horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-          if (!session.strictMode) {
+          if (session.isBreakActive) {
+            OutlinedButton(
+              onClick = onSkipBreak,
+              modifier = Modifier.weight(1f).height(52.dp).testTag("active_skip_break_button"),
+              shape = MaterialTheme.shapes.medium,
+            ) {
+              Icon(
+                imageVector = Icons.Rounded.SkipNext,
+                contentDescription = null,
+                modifier = Modifier.size(20.dp),
+              )
+              Spacer(modifier = Modifier.size(6.dp))
+              Text("Skip Break")
+            }
+          } else if (!session.strictMode) {
             OutlinedButton(
               onClick = { if (session.isPaused) onResume() else onPause() },
               modifier = Modifier.weight(1f).height(52.dp).testTag("active_pause_resume_button"),
@@ -375,7 +457,7 @@ fun ActiveFocusScreen(
       title = { Text("End Focus Session Early?") },
       text = {
         Text(
-          "Your blocked apps will become accessible again. Your session is scheduled to end at ${TimeFormatters.formatTimeOfDay(session.endTimeMillis)}."
+          "Your blocked apps will become accessible again and this session will be marked as Ended Early."
         )
       },
       confirmButton = {
@@ -399,6 +481,7 @@ fun ActiveFocusScreen(
   if (showStrictExitDialog) {
     StrictModeExitDialog(
       recoveryPhrase = uiState.settings.strictRecoveryPhrase,
+      holdSeconds = uiState.settings.strictEmergencyHoldSeconds,
       onDismiss = { showStrictExitDialog = false },
       onConfirmExit = {
         showStrictExitDialog = false

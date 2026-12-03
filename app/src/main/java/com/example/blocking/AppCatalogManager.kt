@@ -22,7 +22,7 @@ data class InstalledAppInfo(
 
 class AppCatalogManager(private val context: Context) {
 
-  private val iconCache = LruCache<String, Drawable>(120)
+  private val iconCache = LruCache<String, Drawable>(140)
 
   fun getAppIcon(packageName: String): Drawable? {
     iconCache.get(packageName)?.let { return it }
@@ -31,6 +31,21 @@ class AppCatalogManager(private val context: Context) {
       iconCache.put(packageName, drawable)
       drawable
     }.getOrNull()
+  }
+
+  fun getAppDisplayName(packageName: String): String {
+    return runCatching {
+      val pm = context.packageManager
+      val info =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+          pm.getApplicationInfo(packageName, PackageManager.ApplicationInfoFlags.of(0L))
+        } else {
+          @Suppress("DEPRECATION")
+          pm.getApplicationInfo(packageName, 0)
+        }
+      pm.getApplicationLabel(info).toString()
+    }.getOrNull()?.takeIf { it.isNotBlank() }
+      ?: packageName.substringAfterLast('.').replaceFirstChar { it.uppercase() }
   }
 
   suspend fun loadLaunchableApps(): List<InstalledAppInfo> =
@@ -87,12 +102,14 @@ class AppCatalogManager(private val context: Context) {
           lastUpdatedAt = now,
         )
       } else {
-        // Never auto-block apps behind the user's back; only suggest category & YouTube Smart Shorts default
+        // Default suggestions: Keep essential/education/comms open; suggest Smart Shorts/Reels for video feeds
         val initialMode =
           when {
             app.isSystemEssential -> AppBlockMode.ALLOW
             app.packageName == EssentialAppsPolicy.YOUTUBE_PACKAGE ->
               AppBlockMode.SMART_YOUTUBE_SHORTS
+            EssentialAppsPolicy.supportsSelectiveReels(app.packageName) ->
+              AppBlockMode.SMART_REELS_ONLY
             else -> AppBlockMode.ALLOW
           }
         TrackedAppEntity(

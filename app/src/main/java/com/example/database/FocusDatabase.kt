@@ -6,6 +6,8 @@ import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.room.TypeConverter
 import androidx.room.TypeConverters
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 
 class FocusTypeConverters {
   @TypeConverter fun fromAppCategory(value: AppCategory): String = value.name
@@ -37,7 +39,7 @@ class FocusTypeConverters {
     BlockedAttemptEntity::class,
     ScheduledSessionEntity::class,
   ],
-  version = 1,
+  version = 3,
   exportSchema = false,
 )
 @TypeConverters(FocusTypeConverters::class)
@@ -55,6 +57,32 @@ abstract class FocusDatabase : RoomDatabase() {
   companion object {
     @Volatile private var INSTANCE: FocusDatabase? = null
 
+    val MIGRATION_1_2 =
+      object : Migration(1, 2) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+          db.execSQL(
+            "ALTER TABLE focus_sessions ADD COLUMN studyModeName TEXT NOT NULL DEFAULT 'CUSTOM_TIMER'"
+          )
+          db.execSQL(
+            "ALTER TABLE scheduled_sessions ADD COLUMN studyModeName TEXT NOT NULL DEFAULT 'CUSTOM_TIMER'"
+          )
+        }
+      }
+
+    val MIGRATION_2_3 =
+      object : Migration(2, 3) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+          db.execSQL("CREATE INDEX IF NOT EXISTS index_tracked_apps_category ON tracked_apps(category)")
+          db.execSQL("CREATE INDEX IF NOT EXISTS index_tracked_apps_blockMode ON tracked_apps(blockMode)")
+          db.execSQL("CREATE INDEX IF NOT EXISTS index_focus_sessions_startTimeMillis ON focus_sessions(startTimeMillis)")
+          db.execSQL("CREATE INDEX IF NOT EXISTS index_focus_sessions_status ON focus_sessions(status)")
+          db.execSQL("CREATE INDEX IF NOT EXISTS index_blocked_attempts_timestampMillis ON blocked_attempts(timestampMillis)")
+          db.execSQL("CREATE INDEX IF NOT EXISTS index_blocked_attempts_packageName ON blocked_attempts(packageName)")
+          db.execSQL("CREATE INDEX IF NOT EXISTS index_blocked_attempts_sessionId ON blocked_attempts(sessionId)")
+          db.execSQL("CREATE INDEX IF NOT EXISTS index_scheduled_sessions_isEnabled_hourOfDay_minute ON scheduled_sessions(isEnabled, hourOfDay, minute)")
+        }
+      }
+
     fun getInstance(context: Context): FocusDatabase =
       INSTANCE
         ?: synchronized(this) {
@@ -64,6 +92,7 @@ abstract class FocusDatabase : RoomDatabase() {
                 FocusDatabase::class.java,
                 "focus_guard_db",
               )
+              .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
               .fallbackToDestructiveMigration(dropAllTables = false)
               .build()
               .also { INSTANCE = it }

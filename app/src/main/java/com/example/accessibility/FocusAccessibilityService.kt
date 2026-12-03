@@ -10,6 +10,8 @@ import com.example.blocking.BlockingDecision
 import com.example.blocking.BlockingPolicyEngine
 import com.example.blocking.EssentialAppsPolicy
 import com.example.database.BlockReason
+import com.example.services.FocusNotificationHelper
+import com.example.services.ServiceDiagnosticsTracker
 import com.example.settings.ActiveSessionState
 import com.example.settings.UserSettings
 import com.example.ui.blocking.BlockingActivity
@@ -24,10 +26,13 @@ class FocusAccessibilityService : AccessibilityService() {
   private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
   private val policyEngine = BlockingPolicyEngine(cooldownMillis = 1600L)
   private val shortsDetector = YouTubeShortsDetector()
+  private val socialReelsDetector = SocialReelsDetector()
 
   @Volatile private var cachedSession: ActiveSessionState = ActiveSessionState()
   @Volatile private var cachedSettings: UserSettings = UserSettings()
   @Volatile private var protectedPackages: Set<String> = emptySet()
+  private var lastTreeScanTimeMillis: Long = 0L
+  private var lastTreeScanPackage: String = ""
 
   override fun onServiceConnected() {
     super.onServiceConnected()
@@ -37,7 +42,7 @@ class FocusAccessibilityService : AccessibilityService() {
     serviceScope.launch {
       app.preferencesRepository.activeSessionFlow.collect { state ->
         cachedSession = state
-        if (!state.isActive) {
+        if (!state.isActive || state.isBreakActive) {
           policyEngine.resetCooldown()
         }
       }
@@ -64,10 +69,13 @@ class FocusAccessibilityService : AccessibilityService() {
       return
     }
 
+    // Do not block any applications or feeds during an earned study break
+    if (session.isBreakActive) return
+
     val pkg = event.packageName?.toString() ?: return
     if (pkg == packageName || pkg in protectedPackages) return
 
-    // 1. Check full-app blocking first
+    // 1. Check full-app blocking first (instant, zero tree traversal cost)
     val decision =
       policyEngine.evaluateForegroundPackage(
         packageName = pkg,
@@ -87,9 +95,32 @@ class FocusAccessibilityService : AccessibilityService() {
       return
     }
 
-    // 2. Smart YouTube Shorts detection (allows normal educational videos, playlists, search, and Home)
-    if (pkg in YouTubeShortsDetector.YOUTUBE_PACKAGES && session.smartYoutubeShortsBlocked) {
-      val root = findPackageWindowRoot(pkg, event) ?: return
+    val needsYoutubeCheck =
+      pkg in YouTubeShortsDetector.YOUTUBE_PACKAGES && session.smartYoutubeShortsBlocked
+    val needsReelsCheck =
+      pkg in session.reelsOnlyPackages && session.smartSocialReelsBlocked
+    val needsBrowserCheck =
+      pkg in EssentialAppsPolicy.BROWSER_PACKAGES &&
+        (session.smartBrowserShortsBlocked || session.smartYoutubeShortsBlocked)
+
+    if (!needsYoutubeCheck && !needsReelsCheck && !needsBrowserCheck) return
+
+    // Throttle Accessibility tree snapshots per package to keep CPU & battery overhead low during scrolling
+    if (
+      event.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED &&
+        pkg == lastTreeScanPackage &&
+        (now - lastTreeScanTimeMillis) < TREE_SCAN_THROTTLE_MS
+    ) {
+      return
+    }
+    lastTreeScanTimeMillis = now
+    lastTreeScanPackage = pkg
+    ServiceDiagnosticsTracker.markAccessibilityCheck(blocked = false, note = "Scanned $pkg")
+
+    val root = findPackageWindowRoot(pkg, event) ?: return
+
+    // 2. Smart YouTube Shorts detection (allows normal educational videos, playlists, search, Home)
+    if (needsYoutubeCheck) {
       val snapshot = AccessibilityNodeSnapshotAdapter.captureSafeSnapshot(root)
       val config =
         ShortsDetectionConfig(
@@ -104,6 +135,54 @@ class FocusAccessibilityService : AccessibilityService() {
           triggerBlockingScreen(
             blockedPackage = pkg,
             reason = BlockReason.YOUTUBE_SHORTS,
+            session = session,
+          )
+        }
+      }
+      return
+    }
+
+    // 3. Smart Social Media Reels / TikTok Feed detection (keeps Instagram DM & TikTok Inbox accessible)
+    if (needsReelsCheck) {
+      val snapshot = AccessibilityNodeSnapshotAdapter.captureSafeSnapshot(root)
+      val reelsMatch = socialReelsDetector.detect(pkg, snapshot)
+      if (reelsMatch.isBlockedShortFeed && reelsMatch.reason != null) {
+        if (policyEngine.shouldTriggerOverlay(pkg, reelsMatch.reason, now)) {
+          if (cachedSettings.youtubeShortsAutoBack) {
+            performGlobalAction(GLOBAL_ACTION_BACK)
+          }
+          triggerBlockingScreen(
+            blockedPackage = pkg,
+            reason = reelsMatch.reason,
+            session = session,
+          )
+        }
+      }
+      return
+    }
+
+    // 4. Browser Short-Form URL detection (blocks /shorts, /reels, tiktok.com; preserves normal /watch URLs)
+    if (needsBrowserCheck) {
+      val snapshot =
+        AccessibilityNodeSnapshotAdapter.captureSafeSnapshot(
+          root = root,
+          allowEditableUrlBars = true,
+        )
+      val urlMatch =
+        ShortFormUrlDetector.detectInBrowserTree(
+          packageName = pkg,
+          rootNode = snapshot,
+          blockYoutubeShorts = session.smartYoutubeShortsBlocked,
+          blockSocialReels = session.smartBrowserShortsBlocked,
+        )
+      if (urlMatch.isBlockedUrl && urlMatch.reason != null) {
+        if (policyEngine.shouldTriggerOverlay(pkg, urlMatch.reason, now)) {
+          if (cachedSettings.youtubeShortsAutoBack) {
+            performGlobalAction(GLOBAL_ACTION_BACK)
+          }
+          triggerBlockingScreen(
+            blockedPackage = pkg,
+            reason = urlMatch.reason,
             session = session,
           )
         }
@@ -144,9 +223,22 @@ class FocusAccessibilityService : AccessibilityService() {
     reason: BlockReason,
     session: ActiveSessionState,
   ) {
+    ServiceDiagnosticsTracker.markAccessibilityCheck(
+      blocked = true,
+      note = "Blocked $blockedPackage (${reason.displayName})",
+    )
     val app = application as FocusGuardApplication
+    val settingsSnapshot = cachedSettings
     serviceScope.launch(Dispatchers.IO) {
+      val displayName = app.appCatalogManager.getAppDisplayName(blockedPackage)
       app.repository.logBlockedAttempt(blockedPackage, reason)
+      FocusNotificationHelper.showDistractionBlockedNotification(
+        context = this@FocusAccessibilityService,
+        settings = settingsSnapshot,
+        appName = displayName,
+        reason = reason,
+        sessionTitle = session.title,
+      )
     }
 
     val intent =
@@ -172,5 +264,9 @@ class FocusAccessibilityService : AccessibilityService() {
   override fun onDestroy() {
     super.onDestroy()
     serviceScope.cancel()
+  }
+
+  companion object {
+    private const val TREE_SCAN_THROTTLE_MS = 180L
   }
 }

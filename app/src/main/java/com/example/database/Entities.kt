@@ -1,6 +1,7 @@
 package com.example.database
 
 import androidx.room.Entity
+import androidx.room.Index
 import androidx.room.PrimaryKey
 
 enum class AppCategory(val displayName: String) {
@@ -17,6 +18,19 @@ enum class AppBlockMode(val displayName: String) {
   ALLOW("Allow"),
   BLOCK("Block"),
   SMART_YOUTUBE_SHORTS("Block Shorts Only"),
+  SMART_REELS_ONLY("Block Reels / Short Feed"),
+}
+
+enum class StudyMode(val displayName: String, val defaultWorkMinutes: Int, val defaultBreakMinutes: Int) {
+  CUSTOM_TIMER("Study Timer", 60, 0),
+  POMODORO_25_5("Pomodoro 25/5", 25, 5),
+  DEEP_50_10("Deep 50/10", 50, 10),
+  CUSTOM_INTERVALS("Custom Intervals", 45, 10),
+}
+
+enum class SessionPhase(val displayName: String) {
+  FOCUS("Focus"),
+  BREAK("Break"),
 }
 
 enum class SessionStatus(val displayName: String) {
@@ -28,9 +42,19 @@ enum class SessionStatus(val displayName: String) {
 enum class BlockReason(val displayName: String) {
   BLOCKED_APP("Blocked App"),
   YOUTUBE_SHORTS("YouTube Shorts"),
+  INSTAGRAM_REELS("Instagram Reels"),
+  FACEBOOK_REELS("Facebook Reels"),
+  TIKTOK_FEED("TikTok For You"),
+  BROWSER_SHORT_FORM("Short-Form Video URL"),
 }
 
-@Entity(tableName = "tracked_apps")
+@Entity(
+  tableName = "tracked_apps",
+  indices = [
+    Index(value = ["category"]),
+    Index(value = ["blockMode"]),
+  ],
+)
 data class TrackedAppEntity(
   @PrimaryKey val packageName: String,
   val appName: String,
@@ -52,7 +76,13 @@ data class BlockProfileEntity(
   val createdAt: Long = System.currentTimeMillis(),
 )
 
-@Entity(tableName = "focus_sessions")
+@Entity(
+  tableName = "focus_sessions",
+  indices = [
+    Index(value = ["startTimeMillis"]),
+    Index(value = ["status"]),
+  ],
+)
 data class FocusSessionEntity(
   @PrimaryKey(autoGenerate = true) val id: Long = 0,
   val title: String,
@@ -66,9 +96,17 @@ data class FocusSessionEntity(
   val blockedAppsCount: Int,
   val blockedAttemptsCount: Int = 0,
   val strictMode: Boolean = false,
+  val studyModeName: String = StudyMode.CUSTOM_TIMER.name,
 )
 
-@Entity(tableName = "blocked_attempts")
+@Entity(
+  tableName = "blocked_attempts",
+  indices = [
+    Index(value = ["timestampMillis"]),
+    Index(value = ["packageName"]),
+    Index(value = ["sessionId"]),
+  ],
+)
 data class BlockedAttemptEntity(
   @PrimaryKey(autoGenerate = true) val id: Long = 0,
   val packageName: String,
@@ -78,7 +116,12 @@ data class BlockedAttemptEntity(
   val sessionId: Long = 0L,
 )
 
-@Entity(tableName = "scheduled_sessions")
+@Entity(
+  tableName = "scheduled_sessions",
+  indices = [
+    Index(value = ["isEnabled", "hourOfDay", "minute"]),
+  ],
+)
 data class ScheduledSessionEntity(
   @PrimaryKey(autoGenerate = true) val id: Long = 0,
   val title: String,
@@ -88,6 +131,7 @@ data class ScheduledSessionEntity(
   val daysOfWeekCsv: String,
   val isEnabled: Boolean = true,
   val strictMode: Boolean = false,
+  val studyModeName: String = StudyMode.CUSTOM_TIMER.name,
 )
 
 data class BlockedAppStat(

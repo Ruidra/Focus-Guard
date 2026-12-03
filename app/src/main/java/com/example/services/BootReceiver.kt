@@ -12,7 +12,10 @@ class BootReceiver : BroadcastReceiver() {
   override fun onReceive(context: Context, intent: Intent?) {
     val action = intent?.action ?: return
     if (
-      action != Intent.ACTION_BOOT_COMPLETED && action != Intent.ACTION_MY_PACKAGE_REPLACED
+      action != Intent.ACTION_BOOT_COMPLETED &&
+        action != Intent.ACTION_MY_PACKAGE_REPLACED &&
+        action != Intent.ACTION_TIME_CHANGED &&
+        action != Intent.ACTION_TIMEZONE_CHANGED
     ) {
       return
     }
@@ -25,6 +28,11 @@ class BootReceiver : BroadcastReceiver() {
     CoroutineScope(Dispatchers.IO).launch {
       try {
         app.timerEngine.restoreAfterBootOrRestart()
+        app.repository.rescheduleAllEnabledSchedules()
+        ServiceDiagnosticsTracker.markMonitorServiceState(
+          active = app.preferencesRepository.getActiveSessionOnce().isActive,
+          note = "System event handled: ${action.substringAfterLast('.')}",
+        )
       } finally {
         pendingResult.finish()
       }

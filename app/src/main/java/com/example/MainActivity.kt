@@ -16,10 +16,12 @@ import androidx.compose.foundation.layout.statusBars
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Apps
 import androidx.compose.material.icons.outlined.BarChart
+import androidx.compose.material.icons.outlined.CalendarMonth
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.rounded.Apps
 import androidx.compose.material.icons.rounded.BarChart
+import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Shield
@@ -47,6 +49,7 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import com.example.database.StudyMode
 import com.example.navigation.FocusRoutes
 import com.example.ui.FocusUiState
 import com.example.ui.FocusViewModel
@@ -57,6 +60,7 @@ import com.example.ui.screens.FocusSetupScreen
 import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.OnboardingScreen
 import com.example.ui.screens.PrivacyPolicyScreen
+import com.example.ui.screens.ScheduleScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.StatisticsScreen
 import com.example.ui.theme.FocusGuardTheme
@@ -105,7 +109,7 @@ private val topLevelDestinations =
   listOf(
     TopLevelDestination(
       route = FocusRoutes.HOME,
-      label = "Focus",
+      label = "Home",
       selectedIcon = Icons.Rounded.Home,
       unselectedIcon = Icons.Outlined.Home,
       testTag = "nav_home",
@@ -118,8 +122,15 @@ private val topLevelDestinations =
       testTag = "nav_apps",
     ),
     TopLevelDestination(
+      route = FocusRoutes.SCHEDULE,
+      label = "Schedule",
+      selectedIcon = Icons.Rounded.CalendarMonth,
+      unselectedIcon = Icons.Outlined.CalendarMonth,
+      testTag = "nav_schedule",
+    ),
+    TopLevelDestination(
       route = FocusRoutes.STATS,
-      label = "Insights",
+      label = "Statistics",
       selectedIcon = Icons.Rounded.BarChart,
       unselectedIcon = Icons.Outlined.BarChart,
       testTag = "nav_stats",
@@ -176,7 +187,7 @@ private fun FocusGuardRoot(
                     contentDescription = dest.label,
                   )
                 },
-                label = { Text(dest.label) },
+                label = { Text(dest.label, maxLines = 1) },
                 modifier = Modifier.testTag(dest.testTag),
               )
             }
@@ -210,12 +221,14 @@ private fun FocusGuardRoot(
           val activeSession = uiState.liveTimer.session
           if (
             activeSession.isActive &&
-              currentRoute in listOf(FocusRoutes.APPS, FocusRoutes.STATS, FocusRoutes.SETTINGS)
+              currentRoute in
+                listOf(FocusRoutes.APPS, FocusRoutes.SCHEDULE, FocusRoutes.STATS, FocusRoutes.SETTINGS)
           ) {
             ActiveSessionMiniBar(
               title = activeSession.title,
               remainingText = TimeFormatters.formatCountdown(uiState.liveTimer.remainingMillis),
               isPaused = activeSession.isPaused,
+              isBreak = activeSession.isBreakActive,
               onClick = { navController.navigate(FocusRoutes.ACTIVE_FOCUS) },
             )
           }
@@ -243,25 +256,32 @@ private fun FocusGuardRoot(
                 uiState = uiState,
                 getAppIcon = viewModel::getAppIcon,
                 onSelectPresetMinutes = viewModel::selectPresetMinutes,
-                onToggleAppBlock = { pkg, shouldBlock ->
-                  viewModel.setAppBlockMode(
-                    pkg,
-                    if (shouldBlock) com.example.database.AppBlockMode.BLOCK
-                    else com.example.database.AppBlockMode.ALLOW,
-                  )
-                },
+                onSelectStudyMode = viewModel::selectStudyMode,
+                onSetAppBlockMode = viewModel::setAppBlockMode,
                 onQuickStartSession = { minutes ->
+                  val mode = uiState.selectedStudyMode
+                  val workMins =
+                    when (mode) {
+                      StudyMode.POMODORO_25_5 -> 25
+                      StudyMode.DEEP_50_10 -> 50
+                      StudyMode.CUSTOM_INTERVALS -> uiState.settings.customWorkMinutes
+                      StudyMode.CUSTOM_TIMER -> minutes
+                    }
                   viewModel.startFocusSession(
-                    title = "Deep Study",
+                    title =
+                      if (mode == StudyMode.CUSTOM_TIMER) "Deep Study" else mode.displayName,
                     goalNote = "Stay focused on your study session",
-                    durationMinutes = minutes,
+                    durationMinutes = workMins,
                     strictMode = uiState.settings.strictModeDefault,
+                    studyMode = mode,
                     onStarted = { navController.navigate(FocusRoutes.ACTIVE_FOCUS) },
                   )
                 },
+                onEndActiveSession = { viewModel.stopSessionEarly() },
                 onOpenFocusSetup = { navController.navigate(FocusRoutes.FOCUS_SETUP) },
                 onOpenActiveSession = { navController.navigate(FocusRoutes.ACTIVE_FOCUS) },
                 onOpenAppSelection = { navigateTopLevel(FocusRoutes.APPS) },
+                onOpenSchedule = { navigateTopLevel(FocusRoutes.SCHEDULE) },
                 onOpenSettings = { navigateTopLevel(FocusRoutes.SETTINGS) },
               )
             }
@@ -274,12 +294,35 @@ private fun FocusGuardRoot(
                 onSelectCategory = viewModel::selectCategoryFilter,
                 onSetAppBlockMode = viewModel::setAppBlockMode,
                 onSetAppCategory = viewModel::setAppCategory,
+                onApplyRecommended = viewModel::applyRecommendedDistractions,
                 onSelectAllDistracting = viewModel::selectAllDistractingApps,
                 onAllowAllApps = viewModel::allowAllApps,
                 onApplyProfile = viewModel::applyProfile,
                 onCreateProfile = viewModel::createCustomProfile,
                 onDeleteProfile = viewModel::deleteProfile,
                 onRefreshApps = viewModel::refreshInstalledApps,
+              )
+            }
+
+            composable(FocusRoutes.SCHEDULE) {
+              ScheduleScreen(
+                uiState = uiState,
+                onStartModeSession = { mode, workMins, breakMins, cycles, strict ->
+                  viewModel.startFocusSession(
+                    title = mode.displayName,
+                    goalNote = "Scheduled interval focus",
+                    durationMinutes = workMins,
+                    strictMode = strict,
+                    studyMode = mode,
+                    breakMinutes = breakMins,
+                    totalCycles = cycles,
+                    onStarted = { navController.navigate(FocusRoutes.ACTIVE_FOCUS) },
+                  )
+                },
+                onSaveCustomIntervals = viewModel::setCustomIntervals,
+                onAddSchedule = viewModel::addSchedule,
+                onToggleSchedule = viewModel::toggleSchedule,
+                onDeleteSchedule = viewModel::deleteSchedule,
               )
             }
 
@@ -300,7 +343,9 @@ private fun FocusGuardRoot(
                     },
                   )
                 },
-                onAddSchedule = viewModel::addSchedule,
+                onAddSchedule = { title, hour, min, dur, days, strict ->
+                  viewModel.addSchedule(title, hour, min, dur, days, strict, StudyMode.CUSTOM_TIMER)
+                },
                 onToggleSchedule = viewModel::toggleSchedule,
                 onDeleteSchedule = viewModel::deleteSchedule,
                 onOpenAppSelection = { navigateTopLevel(FocusRoutes.APPS) },
@@ -313,6 +358,7 @@ private fun FocusGuardRoot(
                 uiState = uiState,
                 onPause = viewModel::pauseSession,
                 onResume = viewModel::resumeSession,
+                onSkipBreak = viewModel::skipBreak,
                 onStopSession = {
                   viewModel.stopSessionEarly {
                     navController.popBackStack(FocusRoutes.HOME, inclusive = false)
@@ -325,7 +371,10 @@ private fun FocusGuardRoot(
             }
 
             composable(FocusRoutes.STATS) {
-              StatisticsScreen(uiState = uiState)
+              StatisticsScreen(
+                uiState = uiState,
+                onExportCsvRequested = viewModel::buildCsvReport,
+              )
             }
 
             composable(FocusRoutes.SETTINGS) {
@@ -333,11 +382,16 @@ private fun FocusGuardRoot(
                 uiState = uiState,
                 onSetThemeMode = viewModel::setThemeMode,
                 onSetDefaultDuration = viewModel::setDefaultDurationMinutes,
+                onSetDailyGoalMinutes = viewModel::setDailyGoalMinutes,
                 onSetNotificationsEnabled = viewModel::setNotificationsEnabled,
+                onSetNotificationPreferences = viewModel::setNotificationPreferences,
                 onSetSmartYoutubeShorts = viewModel::setSmartYoutubeShortsEnabled,
+                onSetSmartSocialReels = viewModel::setSmartSocialReelsEnabled,
+                onSetSmartBrowserShorts = viewModel::setSmartBrowserShortsEnabled,
                 onSetYoutubeAutoBack = viewModel::setYoutubeShortsAutoBack,
                 onSetYoutubeStrictFallback = viewModel::setYoutubeShortsStrictFallback,
                 onSetStrictModeDefault = viewModel::setStrictModeDefault,
+                onSetStrictRecoveryConfig = viewModel::setStrictRecoveryConfig,
                 onRefreshPermissions = viewModel::refreshPermissions,
                 onResetAllData = viewModel::resetAllLocalData,
                 onOpenPrivacyAndAbout = { navController.navigate(FocusRoutes.PRIVACY) },
