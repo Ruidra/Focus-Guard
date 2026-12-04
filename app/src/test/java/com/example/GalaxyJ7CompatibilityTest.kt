@@ -107,7 +107,7 @@ class GalaxyJ7CompatibilityTest {
       policy.evaluateForegroundPackage("com.samsung.android.messaging", session, protected, now),
     )
 
-    // Verify Room v1 -> v2 -> v3 schema migrations execute cleanly on API 27 SQLite
+    // Verify Room v1 -> v2 -> v3 -> v4 schema migrations execute cleanly on API 27 SQLite
     val helper =
       FrameworkSQLiteOpenHelperFactory()
         .create(
@@ -143,8 +143,12 @@ class GalaxyJ7CompatibilityTest {
       val db = helper.writableDatabase
       FocusDatabase.MIGRATION_1_2.migrate(db)
       FocusDatabase.MIGRATION_2_3.migrate(db)
+      FocusDatabase.MIGRATION_3_4.migrate(db)
+      FocusDatabase.MIGRATION_4_5.migrate(db)
       db.query("SELECT studyModeName FROM focus_sessions").close()
       db.query("SELECT studyModeName FROM scheduled_sessions").close()
+      db.query("SELECT COUNT(*) FROM study_tasks").close()
+      db.query("SELECT COUNT(*) FROM daily_study_goals").close()
     } finally {
       helper.close()
     }

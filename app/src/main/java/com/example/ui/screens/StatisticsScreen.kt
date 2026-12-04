@@ -29,9 +29,12 @@ import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Insights
 import androidx.compose.material.icons.rounded.LocalFireDepartment
+import androidx.compose.material.icons.rounded.MilitaryTech
+import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Timeline
 import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
@@ -56,6 +59,7 @@ import androidx.compose.ui.unit.dp
 import com.example.database.SessionStatus
 import com.example.statistics.DailyFocusPoint
 import com.example.statistics.StreakDayCell
+import com.example.statistics.TimeOfDaySlice
 import com.example.statistics.TimelineSessionPoint
 import com.example.ui.FocusUiState
 import com.example.ui.components.AtmosphericBackdrop
@@ -64,9 +68,11 @@ import com.example.ui.components.FocusSurfaceCard
 import com.example.ui.components.WeeklyFocusChart
 import com.example.ui.theme.AmberWarning
 import com.example.ui.theme.CoralDanger
+import com.example.ui.theme.CyanGlow
 import com.example.ui.theme.EmeraldSuccess
 import com.example.ui.theme.MonoFontFamily
 import com.example.utils.TimeFormatters
+import kotlin.math.roundToInt
 
 @Composable
 fun StatisticsScreen(
@@ -129,6 +135,83 @@ fun StatisticsScreen(
               Icon(imageVector = Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(16.dp))
               Spacer(modifier = Modifier.size(6.dp))
               Text("CSV")
+            }
+          }
+        }
+
+        // Focus Rank & Mastery Progress Card
+        item {
+          val rank = stats.rank
+          FocusSurfaceCard(
+            borderColor = CyanGlow.copy(alpha = 0.45f),
+            modifier = Modifier.fillMaxWidth().testTag("stats_rank_card"),
+          ) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+              Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+              ) {
+                Row(
+                  verticalAlignment = Alignment.CenterVertically,
+                  horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                  Surface(
+                    shape = MaterialTheme.shapes.medium,
+                    color = CyanGlow.copy(alpha = 0.16f),
+                    modifier = Modifier.size(44.dp),
+                  ) {
+                    Box(contentAlignment = Alignment.Center) {
+                      Icon(
+                        imageVector = Icons.Rounded.MilitaryTech,
+                        contentDescription = "Scholar rank",
+                        tint = CyanGlow,
+                        modifier = Modifier.size(24.dp),
+                      )
+                    }
+                  }
+                  Column {
+                    Text(
+                      text = "Level ${rank.level} • ${rank.rankTitle}",
+                      style = MaterialTheme.typography.titleMedium,
+                      fontWeight = FontWeight.Bold,
+                    )
+                    Text(
+                      text = "Next tier: ${rank.nextRankTitle}",
+                      style = MaterialTheme.typography.labelSmall,
+                      color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                  }
+                }
+                Text(
+                  text = "${rank.score} XP",
+                  style = MaterialTheme.typography.titleLarge.copy(fontFamily = MonoFontFamily),
+                  fontWeight = FontWeight.Bold,
+                  color = CyanGlow,
+                )
+              }
+
+              LinearProgressIndicator(
+                progress = { rank.levelProgress },
+                color = CyanGlow,
+                modifier = Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(50)),
+              )
+
+              Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+              ) {
+                Text(
+                  text = "${(rank.levelProgress * 100f).roundToInt()}% to ${rank.nextRankTitle}",
+                  style = MaterialTheme.typography.labelSmall,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Text(
+                  text = "${stats.tasksCompletedCount} tasks done",
+                  style = MaterialTheme.typography.labelSmall,
+                  color = EmeraldSuccess,
+                )
+              }
             }
           }
         }
@@ -228,6 +311,28 @@ fun StatisticsScreen(
                   style = MaterialTheme.typography.labelMedium,
                   color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+              }
+            }
+          }
+        }
+
+        // Peak Focus Hours Breakdown
+        if (stats.timeOfDayBreakdown.isNotEmpty()) {
+          item {
+            FocusSurfaceCard(modifier = Modifier.fillMaxWidth().testTag("stats_peak_hours_card")) {
+              Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(
+                  verticalAlignment = Alignment.CenterVertically,
+                  horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                  Icon(
+                    imageVector = Icons.Rounded.Schedule,
+                    contentDescription = "Peak study windows",
+                    tint = CyanGlow,
+                  )
+                  Text(text = "Peak Focus Windows", style = MaterialTheme.typography.titleMedium)
+                }
+                PeakHoursBreakdownView(slices = stats.timeOfDayBreakdown)
               }
             }
           }
@@ -442,6 +547,63 @@ fun StatisticsScreen(
               }
             }
           }
+        }
+      }
+    }
+  }
+}
+
+@Composable
+private fun PeakHoursBreakdownView(slices: List<TimeOfDaySlice>) {
+  val maxMins = (slices.maxOfOrNull { it.minutesFocused } ?: 1).coerceAtLeast(1)
+  Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    slices.forEach { slice ->
+      val ratio =
+        if (slice.minutesFocused == 0) 0.03f
+        else (slice.minutesFocused.toFloat() / maxMins.toFloat()).coerceIn(0.08f, 1f)
+      Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+          Text(
+            text = "${slice.label} (${slice.windowHint})",
+            style = MaterialTheme.typography.labelMedium,
+          )
+          Text(
+            text = TimeFormatters.formatDurationMinutes(slice.minutesFocused),
+            style = MaterialTheme.typography.labelMedium.copy(fontFamily = MonoFontFamily),
+            color =
+              if (slice.minutesFocused > 0) CyanGlow
+              else MaterialTheme.colorScheme.onSurfaceVariant,
+          )
+        }
+        Box(
+          modifier =
+            Modifier
+              .fillMaxWidth()
+              .height(6.dp)
+              .clip(RoundedCornerShape(50))
+              .background(MaterialTheme.colorScheme.outline.copy(alpha = 0.25f))
+        ) {
+          Box(
+            modifier =
+              Modifier
+                .fillMaxWidth(ratio)
+                .height(6.dp)
+                .clip(RoundedCornerShape(50))
+                .background(
+                  if (slice.minutesFocused > 0)
+                    Brush.horizontalGradient(listOf(MaterialTheme.colorScheme.primary, CyanGlow))
+                  else
+                    Brush.horizontalGradient(
+                      listOf(
+                        MaterialTheme.colorScheme.outline.copy(alpha = 0.35f),
+                        MaterialTheme.colorScheme.outline.copy(alpha = 0.35f),
+                      )
+                    )
+                )
+          )
         }
       }
     }

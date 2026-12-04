@@ -67,6 +67,9 @@ data class ActiveSessionState(
   val pausedAtMillis: Long = 0L,
   val pausedAccumulatedMillis: Long = 0L,
   val strictMode: Boolean = false,
+  val isShortBreakActive: Boolean = false,
+  val shortBreakEndTimeMillis: Long = 0L,
+  val shortBreakDurationMinutes: Int = 5,
   val blockedPackages: Set<String> = emptySet(),
   val reelsOnlyPackages: Set<String> = emptySet(),
   val smartYoutubeShortsBlocked: Boolean = true,
@@ -76,6 +79,9 @@ data class ActiveSessionState(
 ) {
   val isBreakActive: Boolean
     get() = isActive && currentPhase == SessionPhase.BREAK
+
+  val shortBreakRemainingMillis: Long
+    get() = if (!isShortBreakActive) 0L else (shortBreakEndTimeMillis - System.currentTimeMillis()).coerceAtLeast(0L)
 
   fun remainingMillis(nowMillis: Long = System.currentTimeMillis()): Long {
     if (!isActive) return 0L
@@ -133,6 +139,9 @@ class FocusPreferencesRepository(private val context: Context) {
     val ACTIVE_PAUSED_AT_MILLIS = longPreferencesKey("active_paused_at_millis")
     val ACTIVE_PAUSED_ACCUMULATED_MILLIS = longPreferencesKey("active_paused_accumulated_millis")
     val ACTIVE_STRICT_MODE = booleanPreferencesKey("active_strict_mode")
+    val ACTIVE_IS_SHORT_BREAK = booleanPreferencesKey("active_is_short_break")
+    val ACTIVE_SHORT_BREAK_END_MILLIS = longPreferencesKey("active_short_break_end_millis")
+    val ACTIVE_SHORT_BREAK_DURATION = intPreferencesKey("active_short_break_duration")
     val ACTIVE_BLOCKED_PACKAGES = stringSetPreferencesKey("active_blocked_packages")
     val ACTIVE_REELS_ONLY_PACKAGES = stringSetPreferencesKey("active_reels_only_packages")
     val ACTIVE_YOUTUBE_SHORTS_BLOCKED = booleanPreferencesKey("active_youtube_shorts_blocked")
@@ -270,6 +279,9 @@ class FocusPreferencesRepository(private val context: Context) {
       prefs[Keys.ACTIVE_PAUSED_AT_MILLIS] = state.pausedAtMillis
       prefs[Keys.ACTIVE_PAUSED_ACCUMULATED_MILLIS] = state.pausedAccumulatedMillis
       prefs[Keys.ACTIVE_STRICT_MODE] = state.strictMode
+      prefs[Keys.ACTIVE_IS_SHORT_BREAK] = state.isShortBreakActive
+      prefs[Keys.ACTIVE_SHORT_BREAK_END_MILLIS] = state.shortBreakEndTimeMillis
+      prefs[Keys.ACTIVE_SHORT_BREAK_DURATION] = state.shortBreakDurationMinutes
       prefs[Keys.ACTIVE_BLOCKED_PACKAGES] = state.blockedPackages
       prefs[Keys.ACTIVE_REELS_ONLY_PACKAGES] = state.reelsOnlyPackages
       prefs[Keys.ACTIVE_YOUTUBE_SHORTS_BLOCKED] = state.smartYoutubeShortsBlocked
@@ -320,6 +332,9 @@ class FocusPreferencesRepository(private val context: Context) {
       pausedAtMillis = this[Keys.ACTIVE_PAUSED_AT_MILLIS] ?: 0L,
       pausedAccumulatedMillis = this[Keys.ACTIVE_PAUSED_ACCUMULATED_MILLIS] ?: 0L,
       strictMode = this[Keys.ACTIVE_STRICT_MODE] ?: false,
+      isShortBreakActive = this[Keys.ACTIVE_IS_SHORT_BREAK] ?: false,
+      shortBreakEndTimeMillis = this[Keys.ACTIVE_SHORT_BREAK_END_MILLIS] ?: 0L,
+      shortBreakDurationMinutes = this[Keys.ACTIVE_SHORT_BREAK_DURATION] ?: 5,
       blockedPackages = this[Keys.ACTIVE_BLOCKED_PACKAGES] ?: emptySet(),
       reelsOnlyPackages = this[Keys.ACTIVE_REELS_ONLY_PACKAGES] ?: emptySet(),
       smartYoutubeShortsBlocked = this[Keys.ACTIVE_YOUTUBE_SHORTS_BLOCKED] ?: true,

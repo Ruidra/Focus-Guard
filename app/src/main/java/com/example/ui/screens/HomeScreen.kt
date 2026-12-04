@@ -1,6 +1,18 @@
 package com.example.ui.screens
 
 import android.graphics.drawable.Drawable
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -24,10 +36,12 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Apps
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.CalendarMonth
+import androidx.compose.material.icons.rounded.EditNote
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.LocalFireDepartment
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.SmartDisplay
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.Timer
@@ -39,7 +53,6 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -56,29 +69,36 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.example.database.AppBlockMode
+import com.example.database.BlockProfileEntity
 import com.example.database.StudyMode
 import com.example.ui.FeaturedSocialAppUi
 import com.example.ui.FocusUiState
 import com.example.ui.components.AppDrawableIcon
 import com.example.ui.components.AtmosphericBackdrop
+import com.example.ui.components.DailyStudyGoalCard
+import com.example.ui.components.FocusRankBadgePill
 import com.example.ui.components.FocusSurfaceCard
 import com.example.ui.components.FocusTimerRing
 import com.example.ui.components.StatusPill
+import com.example.ui.components.StudyTaskChecklistCard
 import com.example.ui.theme.AmberWarning
 import com.example.ui.theme.CoralDanger
+import com.example.ui.theme.CyanGlow
 import com.example.ui.theme.EmeraldSuccess
 import com.example.ui.theme.MonoFontFamily
 import com.example.utils.TimeFormatters
-import kotlin.math.roundToInt
 
 private val QUICK_PRESET_MINUTES = listOf(25, 30, 45, 60, 120, 180, 240)
 
@@ -96,20 +116,40 @@ fun HomeScreen(
   onOpenAppSelection: () -> Unit,
   onOpenSchedule: () -> Unit,
   onOpenSettings: () -> Unit,
+  onUpdateQuickGoal: (String) -> Unit = {},
+  onApplyProfile: (BlockProfileEntity) -> Unit = {},
+  onAddStudyTask: (String) -> Unit = {},
+  onToggleStudyTask: (Long, Boolean) -> Unit = { _, _ -> },
+  onDeleteStudyTask: (Long) -> Unit = {},
+  onClearCompletedTasks: () -> Unit = {},
+  onOpenStatistics: () -> Unit = {},
+  onUpdateDailyGoalHours: (Float) -> Unit = {},
+  onLogManualStudyMinutes: (Int) -> Unit = {},
   modifier: Modifier = Modifier,
 ) {
   val session = uiState.liveTimer.session
-  val isRunning = session.isActive
+  val isRunning = uiState.isFocusSessionActive || session.isActive
   val displayMillis =
     if (isRunning) uiState.liveTimer.remainingMillis
     else uiState.selectedPresetMinutes * 60_000L
 
-  val dailyGoalMinutes = uiState.settings.dailyGoalMinutes.coerceAtLeast(15)
   val todayMinutes = uiState.statistics.todayFocusMinutes
-  val goalProgress = (todayMinutes.toFloat() / dailyGoalMinutes.toFloat()).coerceIn(0f, 1f)
-  val goalPercent = (goalProgress * 100f).roundToInt()
 
   var showCustomDurationDialog by remember { mutableStateOf(false) }
+  var showQuickGoalField by remember { mutableStateOf(false) }
+  val haptics = LocalHapticFeedback.current
+  val pulseTransition = rememberInfiniteTransition(label = "home_beacon")
+  val beaconAlpha by
+    pulseTransition.animateFloat(
+      initialValue = 0.45f,
+      targetValue = 1f,
+      animationSpec =
+        infiniteRepeatable(
+          animation = tween(1100, easing = FastOutSlowInEasing),
+          repeatMode = RepeatMode.Reverse,
+        ),
+      label = "beacon_alpha",
+    )
 
   AtmosphericBackdrop(modifier = modifier) {
     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
@@ -118,39 +158,97 @@ fun HomeScreen(
         contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
       ) {
-        // Header & Protection Status
+        // Header, Focus Rank Badge & Shield Status
         item {
-          Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.Top,
-          ) {
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-              Text(
-                text = TimeFormatters.greetingForHour(),
-                style = MaterialTheme.typography.headlineMedium,
-                color = MaterialTheme.colorScheme.onBackground,
-                modifier = Modifier.testTag("home_greeting"),
+          Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              horizontalArrangement = Arrangement.SpaceBetween,
+              verticalAlignment = Alignment.Top,
+            ) {
+              Column(verticalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.weight(1f)) {
+                Text(
+                  text = TimeFormatters.greetingForHour(),
+                  style = MaterialTheme.typography.headlineMedium,
+                  color = MaterialTheme.colorScheme.onBackground,
+                  modifier = Modifier.testTag("home_greeting"),
+                )
+                Text(
+                  text = TimeFormatters.formatDateHeader(),
+                  style = MaterialTheme.typography.bodyMedium,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+              }
+              StatusPill(
+                label =
+                  when {
+                    isRunning && session.isBreakActive -> "Break Active"
+                    isRunning && session.isPaused -> "Paused"
+                    isRunning -> "Focus Active"
+                    uiState.permissions.accessibilityEnabled -> "Shield Ready"
+                    uiState.permissions.usageAccessGranted -> "Fallback Ready"
+                    else -> "Setup Needed"
+                  },
+                isReady = isRunning || uiState.permissions.coreBlockingReady,
+                modifier = Modifier.testTag("home_status_pill"),
+              )
+            }
+
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              horizontalArrangement = Arrangement.SpaceBetween,
+              verticalAlignment = Alignment.CenterVertically,
+            ) {
+              FocusRankBadgePill(
+                rank = uiState.statistics.rank,
+                onClick = onOpenStatistics,
+                modifier = Modifier.testTag("home_rank_pill"),
               )
               Text(
-                text = TimeFormatters.formatDateHeader(),
-                style = MaterialTheme.typography.bodyMedium,
+                text = "${uiState.blockedApps.size} blocked • ${uiState.reelsProtectedApps.size} Reels",
+                style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
               )
             }
-            StatusPill(
-              label =
-                when {
-                  isRunning && session.isBreakActive -> "Break Active"
-                  isRunning && session.isPaused -> "Paused"
-                  isRunning -> "Focus Active"
-                  uiState.permissions.accessibilityEnabled -> "Shield Ready"
-                  uiState.permissions.usageAccessGranted -> "Fallback Ready"
-                  else -> "Setup Needed"
-                },
-              isReady = isRunning || uiState.permissions.coreBlockingReady,
-              modifier = Modifier.testTag("home_status_pill"),
-            )
+
+            AnimatedVisibility(
+              visible = isRunning,
+              enter = expandVertically() + fadeIn(),
+              exit = shrinkVertically() + fadeOut(),
+            ) {
+              val accent = if (session.isBreakActive) EmeraldSuccess else CyanGlow
+              Surface(
+                onClick = onOpenActiveSession,
+                shape = MaterialTheme.shapes.medium,
+                color = accent.copy(alpha = 0.14f),
+                border = BorderStroke(1.dp, accent.copy(alpha = 0.45f)),
+                modifier = Modifier.fillMaxWidth().testTag("home_active_transform_banner"),
+              ) {
+                Row(
+                  modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 9.dp),
+                  verticalAlignment = Alignment.CenterVertically,
+                  horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                  Box(
+                    modifier =
+                      Modifier
+                        .size(10.dp)
+                        .alpha(beaconAlpha)
+                        .clip(CircleShape)
+                        .background(accent)
+                  )
+                  Text(
+                    text =
+                      if (session.isBreakActive) "Break Sanctuary Active • ${session.title}"
+                      else "Focus Sanctuary Active • System Notification On",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = accent,
+                    modifier = Modifier.weight(1f),
+                  )
+                }
+              }
+            }
           }
         }
 
@@ -190,9 +288,14 @@ fun HomeScreen(
           }
         }
 
-        // Large Study Timer + Mode Chips + Presets + START / END CTA
+        // Hero Study Timer + Mode Chips + Inline Goal + Presets + START / END CTA
         item {
-          FocusSurfaceCard(modifier = Modifier.fillMaxWidth()) {
+          FocusSurfaceCard(
+            borderColor =
+              if (isRunning) CyanGlow.copy(alpha = 0.55f)
+              else MaterialTheme.colorScheme.primary.copy(alpha = 0.35f),
+            modifier = Modifier.fillMaxWidth(),
+          ) {
             Column(
               modifier = Modifier.fillMaxWidth(),
               horizontalAlignment = Alignment.CenterHorizontally,
@@ -207,11 +310,14 @@ fun HomeScreen(
                     val selected = uiState.selectedStudyMode == mode
                     FilterChip(
                       selected = selected,
-                      onClick = { onSelectStudyMode(mode) },
+                      onClick = {
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onSelectStudyMode(mode)
+                      },
                       label = { Text(mode.displayName) },
                       colors =
                         FilterChipDefaults.filterChipColors(
-                          selectedContainerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.22f),
+                          selectedContainerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.24f),
                           selectedLabelColor = MaterialTheme.colorScheme.primary,
                         ),
                       modifier = Modifier.testTag("home_mode_${mode.name}"),
@@ -223,6 +329,12 @@ fun HomeScreen(
               FocusTimerRing(
                 progress = if (isRunning) uiState.liveTimer.progressFraction else 0f,
                 timeText = TimeFormatters.formatCountdown(displayMillis),
+                modeBadge =
+                  when {
+                    isRunning && session.isBreakActive -> "Break Time"
+                    isRunning -> session.studyMode.displayName
+                    else -> uiState.selectedStudyMode.displayName
+                  },
                 subtitle =
                   when {
                     isRunning && session.isBreakActive ->
@@ -253,7 +365,10 @@ fun HomeScreen(
                     val selected = uiState.selectedPresetMinutes == minutes
                     FilterChip(
                       selected = selected,
-                      onClick = { onSelectPresetMinutes(minutes) },
+                      onClick = {
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onSelectPresetMinutes(minutes)
+                      },
                       label = {
                         Text(
                           text = TimeFormatters.formatDurationMinutes(minutes),
@@ -262,7 +377,7 @@ fun HomeScreen(
                       },
                       colors =
                         FilterChipDefaults.filterChipColors(
-                          selectedContainerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.22f),
+                          selectedContainerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.24f),
                           selectedLabelColor = MaterialTheme.colorScheme.primary,
                         ),
                       modifier = Modifier.testTag("home_preset_$minutes"),
@@ -286,6 +401,53 @@ fun HomeScreen(
                 }
               }
 
+              // Inline Study Goal / Intent Pill
+              if (!isRunning) {
+                Surface(
+                  onClick = { showQuickGoalField = !showQuickGoalField },
+                  shape = MaterialTheme.shapes.medium,
+                  color = MaterialTheme.colorScheme.surface.copy(alpha = 0.65f),
+                  border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)),
+                  modifier = Modifier.fillMaxWidth().testTag("home_quick_goal_toggle"),
+                ) {
+                  Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                  ) {
+                    Icon(
+                      imageVector = Icons.Rounded.EditNote,
+                      contentDescription = "Set study goal",
+                      tint = CyanGlow,
+                      modifier = Modifier.size(18.dp),
+                    )
+                    Text(
+                      text =
+                        uiState.quickGoalNote.ifBlank {
+                          "Set focus intention (shown on blocking screen)"
+                        },
+                      style = MaterialTheme.typography.bodyMedium,
+                      color =
+                        if (uiState.quickGoalNote.isBlank()) MaterialTheme.colorScheme.onSurfaceVariant
+                        else MaterialTheme.colorScheme.onSurface,
+                      maxLines = 1,
+                      modifier = Modifier.weight(1f),
+                    )
+                  }
+                }
+
+                AnimatedVisibility(visible = showQuickGoalField) {
+                  OutlinedTextField(
+                    value = uiState.quickGoalNote,
+                    onValueChange = onUpdateQuickGoal,
+                    label = { Text("What are you focusing on?") },
+                    placeholder = { Text("e.g., Finish Organic Chemistry Ch. 5") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().testTag("home_quick_goal_input"),
+                  )
+                }
+              }
+
               Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -303,7 +465,7 @@ fun HomeScreen(
                       modifier = Modifier.size(18.dp),
                     )
                     Spacer(modifier = Modifier.size(8.dp))
-                    Text("Open Timer", style = MaterialTheme.typography.labelLarge)
+                    Text("Open Cockpit", style = MaterialTheme.typography.labelLarge)
                   }
 
                   if (!session.strictMode) {
@@ -324,7 +486,10 @@ fun HomeScreen(
                   }
                 } else {
                   Button(
-                    onClick = { onQuickStartSession(uiState.selectedPresetMinutes) },
+                    onClick = {
+                      haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                      onQuickStartSession(uiState.selectedPresetMinutes)
+                    },
                     contentPadding = PaddingValues(0.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = Color.Transparent),
                     modifier =
@@ -338,6 +503,7 @@ fun HomeScreen(
                               listOf(
                                 MaterialTheme.colorScheme.primary,
                                 MaterialTheme.colorScheme.secondary,
+                                CyanGlow,
                               )
                           )
                         )
@@ -377,33 +543,75 @@ fun HomeScreen(
           }
         }
 
-        // Daily Goal Progress + Streak + Today Metrics
-        item {
-          FocusSurfaceCard(modifier = Modifier.fillMaxWidth().testTag("home_daily_goal_card")) {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        // Quick Shield Profiles Carousel
+        if (uiState.profiles.isNotEmpty()) {
+          item {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
               Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
               ) {
                 Text(
-                  text = "Daily Focus Goal",
+                  text = "Quick Shield Profiles",
                   style = MaterialTheme.typography.titleMedium,
                 )
                 Text(
-                  text =
-                    "${TimeFormatters.formatDurationMinutes(todayMinutes)} / ${TimeFormatters.formatDurationMinutes(dailyGoalMinutes)} ($goalPercent%)",
-                  style = MaterialTheme.typography.labelLarge.copy(fontFamily = MonoFontFamily),
-                  color = if (goalProgress >= 1f) EmeraldSuccess else MaterialTheme.colorScheme.primary,
+                  text = "1-tap rule presets",
+                  style = MaterialTheme.typography.labelSmall,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
               }
-              LinearProgressIndicator(
-                progress = { goalProgress },
-                color = if (goalProgress >= 1f) EmeraldSuccess else MaterialTheme.colorScheme.primary,
-                modifier = Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(50)),
-              )
+              LazyRow(
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.fillMaxWidth().testTag("home_profiles_row"),
+              ) {
+                items(uiState.profiles, key = { it.id }) { profile ->
+                  FocusSurfaceCard(
+                    onClick = {
+                      haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                      onApplyProfile(profile)
+                    },
+                    modifier = Modifier.widthIn(min = 165.dp, max = 210.dp).testTag("home_profile_${profile.id}"),
+                  ) {
+                    Row(
+                      verticalAlignment = Alignment.CenterVertically,
+                      horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                      Icon(
+                        imageVector = Icons.Rounded.Shield,
+                        contentDescription = null,
+                        tint = CyanGlow,
+                        modifier = Modifier.size(16.dp),
+                      )
+                      Text(
+                        text = profile.name,
+                        style = MaterialTheme.typography.titleMedium,
+                        maxLines = 1,
+                      )
+                    }
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                      text = profile.description,
+                      style = MaterialTheme.typography.labelSmall,
+                      color = MaterialTheme.colorScheme.onSurfaceVariant,
+                      maxLines = 2,
+                    )
+                  }
+                }
+              }
             }
           }
+        }
+
+        // Daily Study Hours Goal Progress (Circular Indicator + Room Persistence)
+        item {
+          DailyStudyGoalCard(
+            goal = uiState.dailyStudyGoal,
+            onUpdateGoalHours = onUpdateDailyGoalHours,
+            onLogManualMinutes = onLogManualStudyMinutes,
+            modifier = Modifier.testTag("home_daily_goal_card"),
+          )
         }
 
         item {
@@ -433,6 +641,17 @@ fun HomeScreen(
               modifier = Modifier.weight(1f).testTag("home_metric_streak"),
             )
           }
+        }
+
+        // Inline Study Checklist
+        item {
+          StudyTaskChecklistCard(
+            tasks = uiState.studyTasks,
+            onAddTask = onAddStudyTask,
+            onToggleTask = onToggleStudyTask,
+            onDeleteTask = onDeleteStudyTask,
+            onClearCompleted = onClearCompletedTasks,
+          )
         }
 
         // Shortcuts to App Management & Schedules (+ Next Scheduled Session info)
@@ -735,12 +954,11 @@ private fun CustomDurationDialog(
   onDismiss: () -> Unit,
   onConfirm: (Int) -> Unit,
 ) {
-  var hours by remember { mutableStateOf((initialMinutes / 60).toString()) }
-  var minutes by remember { mutableStateOf((initialMinutes % 60).toString()) }
-
-  val parsedH = (hours.toIntOrNull() ?: 0).coerceIn(0, 12)
-  val parsedM = (minutes.toIntOrNull() ?: 0).coerceIn(0, 59)
-  val total = (parsedH * 60 + parsedM).coerceIn(5, 720)
+  var hoursText by remember { mutableStateOf((initialMinutes / 60).toString()) }
+  var minutesText by remember { mutableStateOf((initialMinutes % 60).toString()) }
+  val h = (hoursText.toIntOrNull() ?: 0).coerceIn(0, 12)
+  val m = (minutesText.toIntOrNull() ?: 0).coerceIn(0, 59)
+  val total = (h * 60 + m).coerceIn(5, 720)
 
   AlertDialog(
     onDismissRequest = onDismiss,
@@ -748,22 +966,22 @@ private fun CustomDurationDialog(
     text = {
       Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text(
-          text = "Set your study timer between 5 minutes and 12 hours.",
+          text = "Set any study duration between 5 minutes and 12 hours.",
           style = MaterialTheme.typography.bodyMedium,
           color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
           OutlinedTextField(
-            value = hours,
-            onValueChange = { hours = it.filter(Char::isDigit).take(2) },
+            value = hoursText,
+            onValueChange = { hoursText = it.filter(Char::isDigit).take(2) },
             label = { Text("Hours") },
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
             singleLine = true,
             modifier = Modifier.weight(1f).testTag("custom_hours_input"),
           )
           OutlinedTextField(
-            value = minutes,
-            onValueChange = { minutes = it.filter(Char::isDigit).take(2) },
+            value = minutesText,
+            onValueChange = { minutesText = it.filter(Char::isDigit).take(2) },
             label = { Text("Minutes") },
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
             singleLine = true,

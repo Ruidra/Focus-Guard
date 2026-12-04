@@ -1,6 +1,8 @@
 package com.example.ui.screens
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -15,13 +17,18 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Block
 import androidx.compose.material.icons.rounded.Coffee
+import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PhoneInTalk
@@ -29,14 +36,18 @@ import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SmartDisplay
 import androidx.compose.material.icons.rounded.Stop
+import androidx.compose.material.icons.rounded.VolumeUp
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -50,20 +61,25 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.audio.SoundscapePreset
 import com.example.ui.FocusUiState
 import com.example.ui.components.AtmosphericBackdrop
 import com.example.ui.components.FocusSurfaceCard
 import com.example.ui.components.FocusTimerRing
 import com.example.ui.components.StrictModeExitDialog
+import com.example.ui.components.StudyTaskChecklistCard
 import com.example.ui.theme.AmberWarning
 import com.example.ui.theme.CoralDanger
+import com.example.ui.theme.CyanGlow
 import com.example.ui.theme.EmeraldSuccess
 import com.example.ui.theme.MonoFontFamily
 import com.example.utils.TimeFormatters
@@ -78,11 +94,21 @@ fun ActiveFocusScreen(
   onSkipBreak: () -> Unit,
   onStopSession: () -> Unit,
   onBackToHome: () -> Unit,
+  onExtendSession: (Int) -> Unit = {},
+  onSelectSoundscape: (SoundscapePreset) -> Unit = {},
+  onSetSoundscapeVolume: (Float) -> Unit = {},
+  onAddStudyTask: (String) -> Unit = {},
+  onToggleStudyTask: (Long, Boolean) -> Unit = { _, _ -> },
+  onDeleteStudyTask: (Long) -> Unit = {},
+  onClearCompletedTasks: () -> Unit = {},
+  onStartShortBreak: (Int) -> Unit = {},
+  onEndShortBreak: () -> Unit = {},
 ) {
   val session = uiState.liveTimer.session
   val progressPct = (uiState.liveTimer.progressFraction * 100f).roundToInt().coerceIn(0, 100)
   var showStandardStopDialog by remember { mutableStateOf(false) }
   var showStrictExitDialog by remember { mutableStateOf(false) }
+  val haptics = LocalHapticFeedback.current
 
   val blockedAppNames =
     remember(uiState.apps, session.blockedPackages) {
@@ -226,9 +252,47 @@ fun ActiveFocusScreen(
           )
         }
 
+        if (session.isShortBreakActive) {
+          FocusSurfaceCard(
+            borderColor = EmeraldSuccess.copy(alpha = 0.55f),
+            containerColor = EmeraldSuccess.copy(alpha = 0.12f),
+            modifier = Modifier.fillMaxWidth().testTag("short_break_active_card"),
+          ) {
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+              Column(modifier = Modifier.weight(1f)) {
+                Text(
+                  text = "Short Break Active",
+                  style = MaterialTheme.typography.titleMedium,
+                  color = EmeraldSuccess,
+                  fontWeight = FontWeight.Bold,
+                )
+                Text(
+                  text = "Countdown: ${TimeFormatters.formatCountdown(session.shortBreakRemainingMillis)} • Blocking resumes automatically.",
+                  style = MaterialTheme.typography.bodyMedium,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+              }
+              Button(
+                onClick = onEndShortBreak,
+                colors = ButtonDefaults.buttonColors(containerColor = EmeraldSuccess),
+                modifier = Modifier.testTag("resume_from_short_break_button"),
+              ) {
+                Text("Resume Focus")
+              }
+            }
+          }
+        }
+
         FocusTimerRing(
           progress = uiState.liveTimer.progressFraction,
           timeText = TimeFormatters.formatCountdown(uiState.liveTimer.remainingMillis),
+          modeBadge =
+            if (session.isBreakActive) "Earned Break"
+            else session.studyMode.displayName,
           subtitle =
             when {
               session.isBreakActive -> "Break • $progressPct% complete"
@@ -237,11 +301,39 @@ fun ActiveFocusScreen(
             },
           isActive = session.isActive && !session.isPaused,
           isBreakPhase = session.isBreakActive,
-          size = 250.dp,
+          size = 258.dp,
           modifier = Modifier.testTag("active_timer_ring"),
         )
 
-        // Session Start, End & Linear Progress Card
+        // Visual Cycle Progress Dots
+        if (session.totalCycles > 1) {
+          Row(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.testTag("active_cycle_dots"),
+          ) {
+            for (cycleIdx in 1..session.totalCycles) {
+              val isPast = cycleIdx < session.currentCycle
+              val isCurrent = cycleIdx == session.currentCycle
+              val dotColor =
+                when {
+                  isPast -> EmeraldSuccess
+                  isCurrent && session.isBreakActive -> EmeraldSuccess
+                  isCurrent -> CyanGlow
+                  else -> MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)
+                }
+              Box(
+                modifier =
+                  Modifier
+                    .size(width = if (isCurrent) 24.dp else 10.dp, height = 10.dp)
+                    .clip(CircleShape)
+                    .background(dotColor)
+              )
+            }
+          }
+        }
+
+        // Session Start, End, Quick Extend & Linear Progress Card
         FocusSurfaceCard(modifier = Modifier.fillMaxWidth()) {
           Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Row(
@@ -312,8 +404,179 @@ fun ActiveFocusScreen(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
               )
             }
+
+            if (!session.isBreakActive) {
+              Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+              ) {
+                Text(
+                  text = "In flow?",
+                  style = MaterialTheme.typography.labelSmall,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(modifier = Modifier.weight(1f))
+                Surface(
+                  onClick = {
+                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onExtendSession(5)
+                  },
+                  shape = MaterialTheme.shapes.small,
+                  color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
+                  border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)),
+                  modifier = Modifier.testTag("active_extend_5_button"),
+                ) {
+                  Row(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                  ) {
+                    Icon(
+                      imageVector = Icons.Rounded.Add,
+                      contentDescription = null,
+                      tint = MaterialTheme.colorScheme.primary,
+                      modifier = Modifier.size(14.dp),
+                    )
+                    Text(
+                      text = "5m",
+                      style = MaterialTheme.typography.labelMedium.copy(fontFamily = MonoFontFamily),
+                      color = MaterialTheme.colorScheme.primary,
+                    )
+                  }
+                }
+                Surface(
+                  onClick = {
+                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onExtendSession(15)
+                  },
+                  shape = MaterialTheme.shapes.small,
+                  color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
+                  border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)),
+                  modifier = Modifier.testTag("active_extend_15_button"),
+                ) {
+                  Row(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                  ) {
+                    Icon(
+                      imageVector = Icons.Rounded.Add,
+                      contentDescription = null,
+                      tint = MaterialTheme.colorScheme.primary,
+                      modifier = Modifier.size(14.dp),
+                    )
+                    Text(
+                      text = "15m",
+                      style = MaterialTheme.typography.labelMedium.copy(fontFamily = MonoFontFamily),
+                      color = MaterialTheme.colorScheme.primary,
+                    )
+                  }
+                }
+              }
+            }
           }
         }
+
+        // Offline Focus Soundscape Synthesizer
+        FocusSurfaceCard(
+          borderColor =
+            if (uiState.soundscape.isPlaying) CyanGlow.copy(alpha = 0.55f)
+            else MaterialTheme.colorScheme.outline.copy(alpha = 0.55f),
+          modifier = Modifier.fillMaxWidth().testTag("active_soundscape_card"),
+        ) {
+          Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              horizontalArrangement = Arrangement.SpaceBetween,
+              verticalAlignment = Alignment.CenterVertically,
+            ) {
+              Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+              ) {
+                Icon(
+                  imageVector = Icons.Rounded.GraphicEq,
+                  contentDescription = "Ambient study audio",
+                  tint = if (uiState.soundscape.isPlaying) CyanGlow else MaterialTheme.colorScheme.primary,
+                )
+                Column {
+                  Text(text = "Focus Soundscape", style = MaterialTheme.typography.titleMedium)
+                  Text(
+                    text = uiState.soundscape.preset.subtitle,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                  )
+                }
+              }
+              if (uiState.soundscape.isPlaying) {
+                Surface(
+                  shape = RoundedCornerShape(50),
+                  color = CyanGlow.copy(alpha = 0.16f),
+                ) {
+                  Text(
+                    text = "LIVE",
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = CyanGlow,
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                  )
+                }
+              }
+            }
+
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+              items(SoundscapePreset.entries) { preset ->
+                val selected = uiState.soundscape.preset == preset
+                FilterChip(
+                  selected = selected,
+                  onClick = {
+                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onSelectSoundscape(preset)
+                  },
+                  label = { Text(preset.title) },
+                  colors =
+                    FilterChipDefaults.filterChipColors(
+                      selectedContainerColor = CyanGlow.copy(alpha = 0.22f),
+                      selectedLabelColor = CyanGlow,
+                    ),
+                  modifier = Modifier.testTag("soundscape_chip_${preset.name}"),
+                )
+              }
+            }
+
+            if (uiState.soundscape.isPlaying) {
+              Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+              ) {
+                Icon(
+                  imageVector = Icons.Rounded.VolumeUp,
+                  contentDescription = "Volume",
+                  tint = CyanGlow,
+                  modifier = Modifier.size(18.dp),
+                )
+                Slider(
+                  value = uiState.soundscape.volume,
+                  onValueChange = onSetSoundscapeVolume,
+                  valueRange = 0.05f..1.0f,
+                  modifier = Modifier.weight(1f).testTag("soundscape_volume_slider"),
+                )
+              }
+            }
+          }
+        }
+
+        // Session Study Checklist
+        StudyTaskChecklistCard(
+          tasks = uiState.studyTasks,
+          onAddTask = onAddStudyTask,
+          onToggleTask = onToggleStudyTask,
+          onDeleteTask = onDeleteStudyTask,
+          onClearCompleted = onClearCompletedTasks,
+          title = "Session Tasks",
+        )
 
         // Guarded Apps & Feeds
         FocusSurfaceCard(modifier = Modifier.fillMaxWidth()) {
@@ -412,7 +675,24 @@ fun ActiveFocusScreen(
               Spacer(modifier = Modifier.size(6.dp))
               Text("Skip Break")
             }
-          } else if (!session.strictMode) {
+          } else if (!session.isShortBreakActive && !session.strictMode) {
+            OutlinedButton(
+              onClick = { onStartShortBreak(5) },
+              modifier = Modifier.weight(1f).height(52.dp).testTag("start_short_break_button"),
+              shape = MaterialTheme.shapes.medium,
+            ) {
+              Icon(
+                imageVector = Icons.Rounded.Coffee,
+                contentDescription = null,
+                modifier = Modifier.size(20.dp),
+                tint = EmeraldSuccess,
+              )
+              Spacer(modifier = Modifier.size(6.dp))
+              Text("Short Break")
+            }
+          }
+
+          if (!session.isBreakActive && !session.isShortBreakActive && !session.strictMode) {
             OutlinedButton(
               onClick = { if (session.isPaused) onResume() else onPause() },
               modifier = Modifier.weight(1f).height(52.dp).testTag("active_pause_resume_button"),

@@ -38,8 +38,10 @@ class FocusTypeConverters {
     FocusSessionEntity::class,
     BlockedAttemptEntity::class,
     ScheduledSessionEntity::class,
+    StudyTaskEntity::class,
+    DailyStudyGoalEntity::class,
   ],
-  version = 3,
+  version = 5,
   exportSchema = false,
 )
 @TypeConverters(FocusTypeConverters::class)
@@ -53,6 +55,10 @@ abstract class FocusDatabase : RoomDatabase() {
   abstract fun blockedAttemptDao(): BlockedAttemptDao
 
   abstract fun scheduledSessionDao(): ScheduledSessionDao
+
+  abstract fun studyTaskDao(): StudyTaskDao
+
+  abstract fun dailyStudyGoalDao(): DailyStudyGoalDao
 
   companion object {
     @Volatile private var INSTANCE: FocusDatabase? = null
@@ -83,6 +89,30 @@ abstract class FocusDatabase : RoomDatabase() {
         }
       }
 
+    val MIGRATION_3_4 =
+      object : Migration(3, 4) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+          db.execSQL(
+            "CREATE TABLE IF NOT EXISTS study_tasks (id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, title TEXT NOT NULL, isCompleted INTEGER NOT NULL, createdAtMillis INTEGER NOT NULL, completedAtMillis INTEGER NOT NULL)"
+          )
+          db.execSQL(
+            "CREATE INDEX IF NOT EXISTS index_study_tasks_isCompleted_createdAtMillis ON study_tasks(isCompleted, createdAtMillis)"
+          )
+        }
+      }
+
+    val MIGRATION_4_5 =
+      object : Migration(4, 5) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+          db.execSQL(
+            "CREATE TABLE IF NOT EXISTS daily_study_goals (dateKey TEXT PRIMARY KEY NOT NULL, targetHours REAL NOT NULL, loggedMinutes INTEGER NOT NULL, updatedAtMillis INTEGER NOT NULL)"
+          )
+          db.execSQL(
+            "CREATE INDEX IF NOT EXISTS index_daily_study_goals_updatedAtMillis ON daily_study_goals(updatedAtMillis)"
+          )
+        }
+      }
+
     fun getInstance(context: Context): FocusDatabase =
       INSTANCE
         ?: synchronized(this) {
@@ -92,7 +122,7 @@ abstract class FocusDatabase : RoomDatabase() {
                 FocusDatabase::class.java,
                 "focus_guard_db",
               )
-              .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+              .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
               .fallbackToDestructiveMigration(dropAllTables = false)
               .build()
               .also { INSTANCE = it }

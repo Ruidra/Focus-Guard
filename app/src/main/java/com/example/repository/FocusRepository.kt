@@ -9,9 +9,11 @@ import com.example.database.AppCategory
 import com.example.database.BlockProfileEntity
 import com.example.database.BlockReason
 import com.example.database.BlockedAttemptEntity
+import com.example.database.DailyStudyGoalEntity
 import com.example.database.FocusDatabase
 import com.example.database.ScheduledSessionEntity
 import com.example.database.StudyMode
+import com.example.database.StudyTaskEntity
 import com.example.database.TrackedAppEntity
 import com.example.services.ScheduleAlarmScheduler
 import com.example.services.ScheduleConflict
@@ -45,6 +47,8 @@ class FocusRepository(
   private val sessionDao = database.focusSessionDao()
   private val attemptDao = database.blockedAttemptDao()
   private val scheduleDao = database.scheduledSessionDao()
+  private val studyTaskDao = database.studyTaskDao()
+  private val dailyStudyGoalDao = database.dailyStudyGoalDao()
 
   val settingsFlow: Flow<UserSettings> = preferences.settingsFlow
   val activeSessionFlow: Flow<ActiveSessionState> = preferences.activeSessionFlow
@@ -52,6 +56,11 @@ class FocusRepository(
   val trackedAppsFlow: Flow<List<TrackedAppEntity>> = appDao.observeAllApps()
   val blockProfilesFlow: Flow<List<BlockProfileEntity>> = profileDao.observeProfiles()
   val schedulesFlow: Flow<List<ScheduledSessionEntity>> = scheduleDao.observeSchedules()
+  val studyTasksFlow: Flow<List<StudyTaskEntity>> = studyTaskDao.observeTasks()
+  val todayStudyGoalFlow: Flow<DailyStudyGoalEntity?> =
+    dailyStudyGoalDao.observeGoalForDate(TimeFormatters.dateKeyForMillis())
+  val recentStudyGoalsFlow: Flow<List<DailyStudyGoalEntity>> =
+    dailyStudyGoalDao.observeRecentGoals()
   val diagnosticsFlow: StateFlow<ServiceDiagnosticsSnapshot> = ServiceDiagnosticsTracker.diagnostics
 
   val statisticsFlow: Flow<FocusStatisticsSummary> =
@@ -60,17 +69,20 @@ class FocusRepository(
       attemptDao.observeTopBlockedApps(),
       attemptDao.observeBlockedCountSince(TimeFormatters.startOfDayMillis()),
       attemptDao.observeTotalBlockedCount(),
-    ) { sessions, topApps, blockedToday, totalBlocked ->
+      studyTaskDao.observeCompletedCount(),
+    ) { sessions, topApps, blockedToday, totalBlocked, completedTasks ->
       StatisticsCalculator.compute(
         sessions = sessions,
         topBlockedApps = topApps,
         blockedTodayCount = blockedToday,
         totalBlockedAllTime = totalBlocked,
+        tasksCompletedCount = completedTasks,
       )
     }
 
   suspend fun initializeAndSyncApps() {
     seedDefaultProfilesIfEmpty()
+    ensureTodayStudyGoalExists()
     val installed = catalogManager.loadLaunchableApps()
     val existingMap = appDao.getAllAppsOnce().associateBy { it.packageName }
     val merged = catalogManager.mergeWithExisting(installed, existingMap)
@@ -78,6 +90,23 @@ class FocusRepository(
       appDao.upsertApps(merged)
     }
     rescheduleAllEnabledSchedules()
+  }
+
+  private suspend fun ensureTodayStudyGoalExists() {
+    val todayKey = TimeFormatters.dateKeyForMillis()
+    val existing = dailyStudyGoalDao.getGoalForDateOnce(todayKey)
+    if (existing == null) {
+      val settings = preferences.getSettingsOnce()
+      val defaultHours = (settings.dailyGoalMinutes.coerceAtLeast(30) / 60f).coerceIn(0.5f, 12f)
+      dailyStudyGoalDao.upsertGoal(
+        DailyStudyGoalEntity(
+          dateKey = todayKey,
+          targetHours = defaultHours,
+          loggedMinutes = 0,
+          updatedAtMillis = System.currentTimeMillis(),
+        )
+      )
+    }
   }
 
   suspend fun rescheduleAllEnabledSchedules() {
@@ -356,8 +385,52 @@ class FocusRepository(
   suspend fun setDefaultDurationMinutes(minutes: Int) =
     preferences.setDefaultDurationMinutes(minutes)
 
-  suspend fun setDailyGoalMinutes(minutes: Int) =
+  suspend fun setDailyGoalMinutes(minutes: Int) {
+    val clampedMinutes = minutes.coerceIn(30, 720)
+    preferences.setDailyGoalMinutes(clampedMinutes)
+    val todayKey = TimeFormatters.dateKeyForMillis()
+    val existing = dailyStudyGoalDao.getGoalForDateOnce(todayKey)
+    dailyStudyGoalDao.upsertGoal(
+      DailyStudyGoalEntity(
+        dateKey = todayKey,
+        targetHours = (clampedMinutes / 60f).coerceIn(0.5f, 12f),
+        loggedMinutes = existing?.loggedMinutes ?: 0,
+        updatedAtMillis = System.currentTimeMillis(),
+      )
+    )
+  }
+
+  suspend fun setDailyStudyGoalHours(targetHours: Float) {
+    val clampedHours = (kotlin.math.round(targetHours * 2f) / 2f).coerceIn(0.5f, 12f)
+    val minutes = (clampedHours * 60f).toInt().coerceIn(30, 720)
     preferences.setDailyGoalMinutes(minutes)
+    val todayKey = TimeFormatters.dateKeyForMillis()
+    val existing = dailyStudyGoalDao.getGoalForDateOnce(todayKey)
+    dailyStudyGoalDao.upsertGoal(
+      DailyStudyGoalEntity(
+        dateKey = todayKey,
+        targetHours = clampedHours,
+        loggedMinutes = existing?.loggedMinutes ?: 0,
+        updatedAtMillis = System.currentTimeMillis(),
+      )
+    )
+  }
+
+  suspend fun logManualStudyMinutes(deltaMinutes: Int) {
+    val todayKey = TimeFormatters.dateKeyForMillis()
+    val existing = dailyStudyGoalDao.getGoalForDateOnce(todayKey)
+    val settings = preferences.getSettingsOnce()
+    val defaultHours = (settings.dailyGoalMinutes.coerceAtLeast(30) / 60f).coerceIn(0.5f, 12f)
+    val nextLogged = ((existing?.loggedMinutes ?: 0) + deltaMinutes).coerceIn(0, 1440)
+    dailyStudyGoalDao.upsertGoal(
+      DailyStudyGoalEntity(
+        dateKey = todayKey,
+        targetHours = existing?.targetHours ?: defaultHours,
+        loggedMinutes = nextLogged,
+        updatedAtMillis = System.currentTimeMillis(),
+      )
+    )
+  }
 
   suspend fun setCustomIntervals(workMinutes: Int, breakMinutes: Int, cycles: Int) =
     preferences.setCustomIntervals(workMinutes, breakMinutes, cycles)
@@ -405,6 +478,28 @@ class FocusRepository(
   suspend fun setStrictRecoveryConfig(phrase: String, holdSeconds: Int) =
     preferences.setStrictRecoveryConfig(phrase, holdSeconds)
 
+  suspend fun addStudyTask(title: String) {
+    val clean = title.trim()
+    if (clean.isEmpty()) return
+    studyTaskDao.insertTask(StudyTaskEntity(title = clean))
+  }
+
+  suspend fun toggleStudyTask(id: Long, completed: Boolean) {
+    studyTaskDao.setCompleted(
+      id = id,
+      completed = completed,
+      completedAt = if (completed) System.currentTimeMillis() else 0L,
+    )
+  }
+
+  suspend fun deleteStudyTask(id: Long) {
+    studyTaskDao.deleteTask(id)
+  }
+
+  suspend fun clearCompletedStudyTasks() {
+    studyTaskDao.clearCompleted()
+  }
+
   suspend fun resetAllLocalData() {
     timerEngine.stopSessionEarly()
     val schedules = scheduleDao.getEnabledSchedulesOnce()
@@ -412,6 +507,8 @@ class FocusRepository(
     sessionDao.deleteAll()
     attemptDao.deleteAll()
     scheduleDao.deleteAll()
+    studyTaskDao.deleteAll()
+    dailyStudyGoalDao.deleteAll()
     profileDao.deleteAll()
     appDao.deleteAll()
     preferences.resetAllSettingsAndSession()

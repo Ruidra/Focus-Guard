@@ -136,3 +136,45 @@ interface ScheduledSessionDao {
   @Query("DELETE FROM scheduled_sessions")
   suspend fun deleteAll()
 }
+
+@Dao
+interface StudyTaskDao {
+  @Query("SELECT * FROM study_tasks ORDER BY isCompleted ASC, createdAtMillis DESC")
+  fun observeTasks(): Flow<List<StudyTaskEntity>>
+
+  @Query("SELECT COUNT(*) FROM study_tasks WHERE isCompleted = 1")
+  fun observeCompletedCount(): Flow<Int>
+
+  @Insert(onConflict = OnConflictStrategy.REPLACE)
+  suspend fun insertTask(task: StudyTaskEntity): Long
+
+  @Query("UPDATE study_tasks SET isCompleted = :completed, completedAtMillis = :completedAt WHERE id = :id")
+  suspend fun setCompleted(id: Long, completed: Boolean, completedAt: Long)
+
+  @Query("DELETE FROM study_tasks WHERE id = :id")
+  suspend fun deleteTask(id: Long)
+
+  @Query("DELETE FROM study_tasks WHERE isCompleted = 1")
+  suspend fun clearCompleted()
+
+  @Query("DELETE FROM study_tasks")
+  suspend fun deleteAll()
+}
+
+@Dao
+interface DailyStudyGoalDao {
+  @Query("SELECT * FROM daily_study_goals WHERE dateKey = :dateKey LIMIT 1")
+  fun observeGoalForDate(dateKey: String): Flow<DailyStudyGoalEntity?>
+
+  @Query("SELECT * FROM daily_study_goals WHERE dateKey = :dateKey LIMIT 1")
+  suspend fun getGoalForDateOnce(dateKey: String): DailyStudyGoalEntity?
+
+  @Query("SELECT * FROM daily_study_goals ORDER BY dateKey DESC LIMIT 14")
+  fun observeRecentGoals(): Flow<List<DailyStudyGoalEntity>>
+
+  @Insert(onConflict = OnConflictStrategy.REPLACE)
+  suspend fun upsertGoal(goal: DailyStudyGoalEntity)
+
+  @Query("DELETE FROM daily_study_goals")
+  suspend fun deleteAll()
+}

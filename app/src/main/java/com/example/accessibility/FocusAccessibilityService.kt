@@ -59,7 +59,7 @@ class FocusAccessibilityService : AccessibilityService() {
     if (event == null) return
     val app = application as FocusGuardApplication
     val session = cachedSession
-    if (!session.isActive || session.isPaused) return
+    if (!session.isActive || session.isPaused || session.isShortBreakActive) return
 
     val now = System.currentTimeMillis()
     if (session.remainingMillis(now) <= 0L) {

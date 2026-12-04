@@ -21,6 +21,7 @@ val FocusTypography =
         fontSize = 48.sp,
         lineHeight = 54.sp,
         letterSpacing = (-1.0).sp,
+        fontFeatureSettings = "tnum",
       ),
     displayMedium =
       TextStyle(

@@ -73,4 +73,14 @@ object TimeFormatters {
       }
     return cal.timeInMillis
   }
+
+  fun dateKeyForMillis(timeMillis: Long = System.currentTimeMillis()): String {
+    val sdf = SimpleDateFormat("yyyy-MM-dd", Locale.US)
+    return sdf.format(Date(timeMillis))
+  }
+
+  fun formatHoursDecimal(minutes: Int): String {
+    val hours = minutes.coerceAtLeast(0) / 60f
+    return String.format(Locale.US, "%.1fh", hours)
+  }
 }

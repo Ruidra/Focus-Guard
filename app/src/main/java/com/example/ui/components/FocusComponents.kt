@@ -4,7 +4,10 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.Drawable
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
@@ -32,22 +35,35 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Apps
 import androidx.compose.material.icons.rounded.ArrowForward
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.MilitaryTech
+import androidx.compose.material.icons.rounded.RadioButtonUnchecked
+import androidx.compose.material.icons.rounded.TaskAlt
 import androidx.compose.material.icons.rounded.TouchApp
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -70,21 +86,36 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.example.database.StudyTaskEntity
 import com.example.statistics.DailyFocusPoint
+import com.example.statistics.FocusRankInfo
+import com.example.ui.DailyStudyGoalProgress
 import com.example.ui.theme.AmberWarning
 import com.example.ui.theme.CoralDanger
 import com.example.ui.theme.CyanGlow
 import com.example.ui.theme.EmeraldSuccess
+import com.example.ui.theme.LocalFocusSessionVisualMode
 import com.example.ui.theme.MonoFontFamily
+import com.example.utils.TimeFormatters
+import java.util.Locale
 import kotlin.math.PI
 import kotlin.math.cos
+import kotlin.math.round
 import kotlin.math.sin
 import kotlinx.coroutines.delay
 
@@ -93,30 +124,64 @@ fun AtmosphericBackdrop(
   modifier: Modifier = Modifier,
   content: @Composable BoxScope.() -> Unit,
 ) {
+  val sessionVisual = LocalFocusSessionVisualMode.current
   val primary = MaterialTheme.colorScheme.primary
   val secondary = MaterialTheme.colorScheme.secondary
+  val tertiary = MaterialTheme.colorScheme.tertiary
+
+  val auraTransition = rememberInfiniteTransition(label = "focus_aura")
+  val auraPulse by
+    auraTransition.animateFloat(
+      initialValue = 0f,
+      targetValue = 1f,
+      animationSpec =
+        infiniteRepeatable(
+          animation = tween(3600, easing = FastOutSlowInEasing),
+          repeatMode = RepeatMode.Reverse,
+        ),
+      label = "aura_pulse",
+    )
 
   Box(
     modifier =
       modifier
         .fillMaxSize()
         .drawBehind {
+          val activeBoost = if (sessionVisual.isActive) 0.12f * auraPulse + 0.08f else 0f
+          val shiftX = if (sessionVisual.isActive) (auraPulse - 0.5f) * size.width * 0.08f else 0f
           drawCircle(
             brush =
               Brush.radialGradient(
-                colors = listOf(primary.copy(alpha = 0.14f), Color.Transparent),
-                center = Offset(size.width * 0.25f, size.height * 0.08f),
-                radius = size.maxDimension * 0.55f,
+                colors = listOf(primary.copy(alpha = 0.17f + activeBoost), Color.Transparent),
+                center = Offset(size.width * 0.22f + shiftX, size.height * 0.06f),
+                radius = size.maxDimension * (0.58f + if (sessionVisual.isActive) 0.08f * auraPulse else 0f),
               )
           )
           drawCircle(
             brush =
               Brush.radialGradient(
-                colors = listOf(secondary.copy(alpha = 0.10f), Color.Transparent),
-                center = Offset(size.width * 0.88f, size.height * 0.22f),
-                radius = size.maxDimension * 0.45f,
+                colors = listOf(secondary.copy(alpha = 0.12f + activeBoost * 0.7f), Color.Transparent),
+                center = Offset(size.width * 0.88f - shiftX, size.height * 0.20f),
+                radius = size.maxDimension * 0.48f,
               )
           )
+          drawCircle(
+            brush =
+              Brush.radialGradient(
+                colors = listOf(tertiary.copy(alpha = 0.07f + activeBoost * 0.6f), Color.Transparent),
+                center = Offset(size.width * 0.50f, size.height * 0.82f),
+                radius = size.maxDimension * 0.52f,
+              )
+          )
+          if (sessionVisual.isActive) {
+            val haloAlpha = 0.10f + 0.12f * (1f - auraPulse)
+            drawCircle(
+              color = (if (sessionVisual.isBreak) EmeraldSuccess else CyanGlow).copy(alpha = haloAlpha),
+              radius = size.minDimension * (0.42f + 0.12f * auraPulse),
+              center = Offset(size.width * 0.5f, size.height * 0.26f),
+              style = Stroke(width = 1.4.dp.toPx()),
+            )
+          }
         },
     content = content,
   )
@@ -127,12 +192,12 @@ fun FocusSurfaceCard(
   modifier: Modifier = Modifier,
   onClick: (() -> Unit)? = null,
   borderColor: Color = MaterialTheme.colorScheme.outline.copy(alpha = 0.55f),
-  containerColor: Color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.85f),
+  containerColor: Color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.88f),
   content: @Composable ColumnScope.() -> Unit,
 ) {
   var isHovered by remember { mutableStateOf(false) }
   val resolvedBorder =
-    if (isHovered && onClick != null) MaterialTheme.colorScheme.primary.copy(alpha = 0.65f)
+    if (isHovered && onClick != null) MaterialTheme.colorScheme.primary.copy(alpha = 0.72f)
     else borderColor
 
   val hoverModifier =
@@ -157,7 +222,7 @@ fun FocusSurfaceCard(
       shape = MaterialTheme.shapes.large,
       color = containerColor,
       border = BorderStroke(1.dp, resolvedBorder),
-      tonalElevation = 2.dp,
+      tonalElevation = 3.dp,
     ) {
       Column(modifier = Modifier.padding(18.dp), content = content)
     }
@@ -175,44 +240,110 @@ fun FocusSurfaceCard(
 }
 
 @Composable
+fun FocusRankBadgePill(
+  rank: FocusRankInfo,
+  modifier: Modifier = Modifier,
+  onClick: (() -> Unit)? = null,
+) {
+  val content = @Composable {
+    Row(
+      modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+      Icon(
+        imageVector = Icons.Rounded.MilitaryTech,
+        contentDescription = "Focus level ${rank.level}",
+        tint = CyanGlow,
+        modifier = Modifier.size(16.dp),
+      )
+      Text(
+        text = "Lv.${rank.level} ${rank.rankTitle}",
+        style = MaterialTheme.typography.labelSmall,
+        fontWeight = FontWeight.Bold,
+        color = MaterialTheme.colorScheme.onSurface,
+      )
+      Text(
+        text = "• ${rank.score} XP",
+        style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFontFamily),
+        color = CyanGlow,
+      )
+    }
+  }
+
+  if (onClick != null) {
+    Surface(
+      onClick = onClick,
+      modifier = modifier,
+      shape = RoundedCornerShape(50),
+      color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
+      border = BorderStroke(1.dp, CyanGlow.copy(alpha = 0.4f)),
+    ) {
+      content()
+    }
+  } else {
+    Surface(
+      modifier = modifier,
+      shape = RoundedCornerShape(50),
+      color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
+      border = BorderStroke(1.dp, CyanGlow.copy(alpha = 0.4f)),
+    ) {
+      content()
+    }
+  }
+}
+
+@Composable
 fun FocusTimerRing(
   progress: Float,
   timeText: String,
   subtitle: String,
   isActive: Boolean,
   modifier: Modifier = Modifier,
+  modeBadge: String? = null,
   isBreakPhase: Boolean = false,
-  size: Dp = 250.dp,
+  size: Dp = 258.dp,
 ) {
   val animatedProgress by
     animateFloatAsState(
       targetValue = progress.coerceIn(0f, 1f),
-      animationSpec = spring(stiffness = 160f),
+      animationSpec = spring(stiffness = 150f),
       label = "timer_ring_progress",
     )
 
   val infiniteTransition = rememberInfiniteTransition(label = "timer_pulse")
   val pulseAlpha by
     infiniteTransition.animateFloat(
-      initialValue = 0.08f,
-      targetValue = 0.22f,
+      initialValue = 0.10f,
+      targetValue = 0.28f,
       animationSpec =
         infiniteRepeatable(
-          animation = tween(2200, easing = FastOutSlowInEasing),
+          animation = tween(2100, easing = FastOutSlowInEasing),
           repeatMode = RepeatMode.Reverse,
         ),
       label = "pulse_alpha",
+    )
+  val radarAngle by
+    infiniteTransition.animateFloat(
+      initialValue = 0f,
+      targetValue = 360f,
+      animationSpec =
+        infiniteRepeatable(
+          animation = tween(8000, easing = LinearEasing),
+          repeatMode = RepeatMode.Restart,
+        ),
+      label = "radar_angle",
     )
 
   val primary = if (isBreakPhase) EmeraldSuccess else MaterialTheme.colorScheme.primary
   val secondary = if (isBreakPhase) CyanGlow else MaterialTheme.colorScheme.secondary
   val trackColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.34f)
-  val tickColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.25f)
+  val tickColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.24f)
 
   Box(modifier = modifier.size(size), contentAlignment = Alignment.Center) {
     Canvas(modifier = Modifier.fillMaxSize()) {
       val strokeWidth = 14.dp.toPx()
-      val pad = strokeWidth / 2f + 16.dp.toPx()
+      val pad = strokeWidth / 2f + 18.dp.toPx()
       val arcSize = Size(this.size.width - pad * 2f, this.size.height - pad * 2f)
       val topLeft = Offset(pad, pad)
       val radius = arcSize.minDimension / 2f
@@ -226,13 +357,43 @@ fun FocusTimerRing(
               radius = this.size.minDimension / 2f,
             )
         )
+        // Subtle outer orbital radar accent
+        drawArc(
+          color = CyanGlow.copy(alpha = 0.28f),
+          startAngle = radarAngle,
+          sweepAngle = 52f,
+          useCenter = false,
+          topLeft = Offset(pad - 14.dp.toPx(), pad - 14.dp.toPx()),
+          size = Size(arcSize.width + 28.dp.toPx(), arcSize.height + 28.dp.toPx()),
+          style = Stroke(width = 1.6.dp.toPx(), cap = StrokeCap.Round),
+        )
       }
 
+      // Inner subtle dial plate gradient
+      drawCircle(
+        brush =
+          Brush.radialGradient(
+            colors =
+              listOf(
+                primary.copy(alpha = if (isActive) 0.08f else 0.04f),
+                Color.Transparent,
+              ),
+            center = center,
+            radius = radius - strokeWidth,
+          ),
+        radius = (radius - strokeWidth).coerceAtLeast(10f),
+        center = center,
+      )
+
       val outerTickRadius = radius + 11.dp.toPx()
+      val remainingRatio =
+        if (isActive) (1f - animatedProgress).coerceIn(0.015f, 1f) else 1f
+      val litTickThreshold = (remainingRatio * 60f).toInt()
+
       for (i in 0 until 60) {
         val angleRad = (-90.0 + i * 6.0) * PI / 180.0
         val isMajor = i % 5 == 0
-        val len = if (isMajor) 5.dp.toPx() else 2.5.dp.toPx()
+        val len = if (isMajor) 5.5.dp.toPx() else 2.5.dp.toPx()
         val start =
           Offset(
             x = center.x + ((outerTickRadius - len) * cos(angleRad)).toFloat(),
@@ -243,11 +404,18 @@ fun FocusTimerRing(
             x = center.x + (outerTickRadius * cos(angleRad)).toFloat(),
             y = center.y + (outerTickRadius * sin(angleRad)).toFloat(),
           )
+        val isLit = isActive && i <= litTickThreshold
         drawLine(
-          color = if (isMajor) tickColor.copy(alpha = 0.45f) else tickColor,
+          color =
+            when {
+              isLit && isMajor -> CyanGlow.copy(alpha = 0.8f)
+              isLit -> primary.copy(alpha = 0.55f)
+              isMajor -> tickColor.copy(alpha = 0.45f)
+              else -> tickColor
+            },
           start = start,
           end = end,
-          strokeWidth = if (isMajor) 1.6.dp.toPx() else 1.dp.toPx(),
+          strokeWidth = if (isMajor) 1.7.dp.toPx() else 1.dp.toPx(),
           cap = StrokeCap.Round,
         )
       }
@@ -262,15 +430,13 @@ fun FocusTimerRing(
         style = Stroke(width = strokeWidth, cap = StrokeCap.Round),
       )
 
-      val remainingRatio =
-        if (isActive) (1f - animatedProgress).coerceIn(0.015f, 1f) else 1f
       val sweep = remainingRatio * 360f
       val arcBrush =
         if (isActive) {
           Brush.sweepGradient(colors = listOf(primary, secondary, CyanGlow, primary))
         } else {
           Brush.linearGradient(
-            colors = listOf(primary.copy(alpha = 0.72f), secondary.copy(alpha = 0.72f))
+            colors = listOf(primary.copy(alpha = 0.78f), secondary.copy(alpha = 0.78f))
           )
         }
 
@@ -291,6 +457,7 @@ fun FocusTimerRing(
             x = center.x + (radius * cos(tipAngleRad)).toFloat(),
             y = center.y + (radius * sin(tipAngleRad)).toFloat(),
           )
+        drawCircle(color = CyanGlow.copy(alpha = 0.45f), radius = 8.dp.toPx(), center = tipCenter)
         drawCircle(color = Color.White, radius = 4.dp.toPx(), center = tipCenter)
       }
     }
@@ -299,6 +466,24 @@ fun FocusTimerRing(
       horizontalAlignment = Alignment.CenterHorizontally,
       modifier = Modifier.padding(horizontal = 24.dp),
     ) {
+      if (!modeBadge.isNullOrBlank()) {
+        Surface(
+          shape = RoundedCornerShape(50),
+          color =
+            (if (isBreakPhase) EmeraldSuccess else MaterialTheme.colorScheme.primary)
+              .copy(alpha = 0.16f),
+          modifier = Modifier.padding(bottom = 6.dp),
+        ) {
+          Text(
+            text = modeBadge.uppercase(),
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.Bold,
+            color = if (isBreakPhase) EmeraldSuccess else CyanGlow,
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp),
+          )
+        }
+      }
+
       Text(
         text = timeText,
         style = MaterialTheme.typography.displayLarge.copy(fontFamily = MonoFontFamily),
@@ -313,6 +498,426 @@ fun FocusTimerRing(
         textAlign = TextAlign.Center,
         maxLines = 2,
       )
+    }
+  }
+}
+
+@Composable
+fun StudyTaskChecklistCard(
+  tasks: List<StudyTaskEntity>,
+  onAddTask: (String) -> Unit,
+  onToggleTask: (Long, Boolean) -> Unit,
+  onDeleteTask: (Long) -> Unit,
+  onClearCompleted: () -> Unit,
+  modifier: Modifier = Modifier,
+  title: String = "Study Checklist",
+) {
+  var newTaskText by remember { mutableStateOf("") }
+  val haptics = LocalHapticFeedback.current
+  val completedCount = tasks.count { it.isCompleted }
+
+  fun submitTask() {
+    val clean = newTaskText.trim()
+    if (clean.isNotEmpty()) {
+      haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+      onAddTask(clean)
+      newTaskText = ""
+    }
+  }
+
+  FocusSurfaceCard(modifier = modifier.fillMaxWidth().testTag("study_checklist_card")) {
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        Row(
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+          Icon(
+            imageVector = Icons.Rounded.TaskAlt,
+            contentDescription = title,
+            tint = CyanGlow,
+            modifier = Modifier.size(19.dp),
+          )
+          Text(text = title, style = MaterialTheme.typography.titleMedium)
+          if (tasks.isNotEmpty()) {
+            Surface(
+              shape = RoundedCornerShape(50),
+              color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
+            ) {
+              Text(
+                text = "$completedCount/${tasks.size}",
+                style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFontFamily),
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+              )
+            }
+          }
+        }
+        if (completedCount > 0) {
+          TextButton(
+            onClick = onClearCompleted,
+            modifier = Modifier.testTag("study_checklist_clear_button"),
+          ) {
+            Text("Clear done", style = MaterialTheme.typography.labelSmall)
+          }
+        }
+      }
+
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+      ) {
+        OutlinedTextField(
+          value = newTaskText,
+          onValueChange = { newTaskText = it.take(80) },
+          placeholder = { Text("Add a study task (e.g. Ch. 4 problems)") },
+          singleLine = true,
+          keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+          keyboardActions = KeyboardActions(onDone = { submitTask() }),
+          modifier = Modifier.weight(1f).testTag("study_task_input"),
+        )
+        Surface(
+          onClick = { submitTask() },
+          shape = MaterialTheme.shapes.small,
+          color =
+            if (newTaskText.isNotBlank()) MaterialTheme.colorScheme.primary
+            else MaterialTheme.colorScheme.surface,
+          modifier = Modifier.size(52.dp).testTag("study_task_add_button"),
+        ) {
+          Box(contentAlignment = Alignment.Center) {
+            Icon(
+              imageVector = Icons.Rounded.Add,
+              contentDescription = "Add study task",
+              tint =
+                if (newTaskText.isNotBlank()) Color.White
+                else MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+          }
+        }
+      }
+
+      AnimatedVisibility(visible = tasks.isNotEmpty()) {
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+          tasks.take(8).forEach { task ->
+            val rowTint by
+              animateColorAsState(
+                targetValue =
+                  if (task.isCompleted) EmeraldSuccess.copy(alpha = 0.08f)
+                  else MaterialTheme.colorScheme.surface.copy(alpha = 0.55f),
+                label = "task_row_tint",
+              )
+            Surface(
+              onClick = {
+                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                onToggleTask(task.id, !task.isCompleted)
+              },
+              shape = MaterialTheme.shapes.small,
+              color = rowTint,
+              modifier = Modifier.fillMaxWidth().testTag("study_task_row_${task.id}"),
+            ) {
+              Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+              ) {
+                Row(
+                  verticalAlignment = Alignment.CenterVertically,
+                  horizontalArrangement = Arrangement.spacedBy(10.dp),
+                  modifier = Modifier.weight(1f),
+                ) {
+                  Icon(
+                    imageVector =
+                      if (task.isCompleted) Icons.Rounded.CheckCircle
+                      else Icons.Rounded.RadioButtonUnchecked,
+                    contentDescription = if (task.isCompleted) "Completed" else "Incomplete",
+                    tint =
+                      if (task.isCompleted) EmeraldSuccess
+                      else MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(20.dp),
+                  )
+                  Text(
+                    text = task.title,
+                    style =
+                      MaterialTheme.typography.bodyMedium.copy(
+                        textDecoration =
+                          if (task.isCompleted) TextDecoration.LineThrough
+                          else TextDecoration.None
+                      ),
+                    color =
+                      if (task.isCompleted) MaterialTheme.colorScheme.onSurfaceVariant
+                      else MaterialTheme.colorScheme.onSurface,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                  )
+                }
+                IconButton(
+                  onClick = { onDeleteTask(task.id) },
+                  modifier = Modifier.size(36.dp).testTag("study_task_delete_${task.id}"),
+                ) {
+                  Icon(
+                    imageVector = Icons.Rounded.Close,
+                    contentDescription = "Remove task",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(16.dp),
+                  )
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+@Composable
+fun DailyStudyGoalCircularIndicator(
+  progress: Float,
+  percentText: String,
+  hoursStudiedText: String,
+  isGoalReached: Boolean,
+  modifier: Modifier = Modifier,
+  size: Dp = 114.dp,
+) {
+  val animatedProgress by
+    animateFloatAsState(
+      targetValue = progress.coerceIn(0f, 1f),
+      animationSpec = spring(stiffness = 130f),
+      label = "daily_goal_circle_progress",
+    )
+
+  val primary = if (isGoalReached) EmeraldSuccess else MaterialTheme.colorScheme.primary
+  val accent = if (isGoalReached) EmeraldSuccess else CyanGlow
+  val trackColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.28f)
+
+  Box(
+    modifier =
+      modifier
+        .size(size)
+        .semantics {
+          progressBarRangeInfo = ProgressBarRangeInfo(progress.coerceIn(0f, 1f), 0f..1f)
+        },
+    contentAlignment = Alignment.Center,
+  ) {
+    Canvas(modifier = Modifier.fillMaxSize()) {
+      val strokePx = 10.dp.toPx()
+      val pad = strokePx / 2f + 4.dp.toPx()
+      val arcSize = Size(this.size.width - pad * 2f, this.size.height - pad * 2f)
+      val topLeft = Offset(pad, pad)
+      val radius = arcSize.minDimension / 2f
+
+      drawArc(
+        color = trackColor,
+        startAngle = -90f,
+        sweepAngle = 360f,
+        useCenter = false,
+        topLeft = topLeft,
+        size = arcSize,
+        style = Stroke(width = strokePx, cap = StrokeCap.Round),
+      )
+
+      val sweep = (animatedProgress * 360f).coerceAtLeast(if (animatedProgress > 0f) 6f else 0f)
+      if (sweep > 0f) {
+        drawArc(
+          brush = Brush.sweepGradient(colors = listOf(primary, accent, primary)),
+          startAngle = -90f,
+          sweepAngle = sweep,
+          useCenter = false,
+          topLeft = topLeft,
+          size = arcSize,
+          style = Stroke(width = strokePx, cap = StrokeCap.Round),
+        )
+        val tipAngleRad = (-90.0 + sweep) * PI / 180.0
+        val tipCenter =
+          Offset(
+            x = center.x + (radius * cos(tipAngleRad)).toFloat(),
+            y = center.y + (radius * sin(tipAngleRad)).toFloat(),
+          )
+        drawCircle(color = accent.copy(alpha = 0.35f), radius = 6.dp.toPx(), center = tipCenter)
+        drawCircle(color = Color.White, radius = 3.dp.toPx(), center = tipCenter)
+      }
+    }
+
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+      Text(
+        text = percentText,
+        style = MaterialTheme.typography.titleLarge.copy(fontFamily = MonoFontFamily),
+        fontWeight = FontWeight.Bold,
+        color = if (isGoalReached) EmeraldSuccess else MaterialTheme.colorScheme.onBackground,
+      )
+      Text(
+        text = hoursStudiedText,
+        style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFontFamily),
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+      )
+    }
+  }
+}
+
+@Composable
+fun DailyStudyGoalCard(
+  goal: DailyStudyGoalProgress,
+  onUpdateGoalHours: (Float) -> Unit,
+  onLogManualMinutes: (Int) -> Unit,
+  modifier: Modifier = Modifier,
+) {
+  var showEditor by remember { mutableStateOf(false) }
+  var draftHours by remember(goal.targetHours) { mutableFloatStateOf(goal.targetHours.coerceIn(0.5f, 12f)) }
+  val haptics = LocalHapticFeedback.current
+  val remainingMinutes = (goal.targetMinutes - goal.totalStudiedMinutes).coerceAtLeast(0)
+
+  FocusSurfaceCard(
+    borderColor =
+      if (goal.isGoalReached) EmeraldSuccess.copy(alpha = 0.55f)
+      else MaterialTheme.colorScheme.primary.copy(alpha = 0.35f),
+    modifier = modifier.fillMaxWidth(),
+  ) {
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+          Text(
+            text = "Daily Study Hours Goal",
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.SemiBold,
+          )
+          Text(
+            text =
+              if (goal.isGoalReached) "Target achieved for today"
+              else "${TimeFormatters.formatDurationMinutes(remainingMinutes)} remaining to target",
+            style = MaterialTheme.typography.labelSmall,
+            color =
+              if (goal.isGoalReached) EmeraldSuccess
+              else MaterialTheme.colorScheme.onSurfaceVariant,
+          )
+        }
+        TextButton(
+          onClick = { showEditor = !showEditor },
+          modifier = Modifier.testTag("daily_goal_edit_button"),
+        ) {
+          Text(if (showEditor) "Close" else "Set Goal")
+        }
+      }
+
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(16.dp),
+      ) {
+        DailyStudyGoalCircularIndicator(
+          progress = goal.progressFraction,
+          percentText = "${goal.progressPercent}%",
+          hoursStudiedText = TimeFormatters.formatHoursDecimal(goal.totalStudiedMinutes),
+          isGoalReached = goal.isGoalReached,
+          modifier = Modifier.testTag("daily_study_goal_circle"),
+        )
+
+        Column(
+          modifier = Modifier.weight(1f),
+          verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+          Text(
+            text =
+              "${TimeFormatters.formatHoursDecimal(goal.totalStudiedMinutes)} / ${String.format(Locale.US, "%.1fh", goal.targetHours)}",
+            style = MaterialTheme.typography.titleLarge.copy(fontFamily = MonoFontFamily),
+            fontWeight = FontWeight.Bold,
+            color = if (goal.isGoalReached) EmeraldSuccess else MaterialTheme.colorScheme.primary,
+          )
+          Text(
+            text =
+              "${TimeFormatters.formatDurationMinutes(goal.sessionStudiedMinutes)} focus • ${TimeFormatters.formatDurationMinutes(goal.manualLoggedMinutes)} logged",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
+
+          Row(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            listOf(15 to "+15m", 30 to "+30m", 60 to "+1h").forEach { (mins, label) ->
+              Surface(
+                onClick = {
+                  haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                  onLogManualMinutes(mins)
+                },
+                shape = MaterialTheme.shapes.small,
+                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
+                modifier = Modifier.minimumInteractiveComponentSize().testTag("daily_goal_log_${mins}m"),
+              ) {
+                Text(
+                  text = label,
+                  style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFontFamily),
+                  fontWeight = FontWeight.SemiBold,
+                  color = MaterialTheme.colorScheme.primary,
+                  modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
+                )
+              }
+            }
+          }
+        }
+      }
+
+      AnimatedVisibility(visible = showEditor) {
+        Column(
+          verticalArrangement = Arrangement.spacedBy(10.dp),
+          modifier = Modifier.fillMaxWidth().testTag("daily_goal_editor_panel"),
+        ) {
+          val snappedHours = (round(draftHours * 2f) / 2f).coerceIn(0.5f, 12f)
+          Text(
+            text = "Daily Goal Target: ${String.format(Locale.US, "%.1f", snappedHours)} hrs/day",
+            style = MaterialTheme.typography.labelLarge.copy(fontFamily = MonoFontFamily),
+            color = MaterialTheme.colorScheme.primary,
+          )
+
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+          ) {
+            listOf(1f, 2f, 3f, 4f, 6f).forEach { hrs ->
+              FilterChip(
+                selected = kotlin.math.abs(snappedHours - hrs) < 0.1f,
+                onClick = { draftHours = hrs },
+                label = { Text("${hrs.toInt()}h") },
+                colors =
+                  FilterChipDefaults.filterChipColors(
+                    selectedContainerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.24f),
+                    selectedLabelColor = MaterialTheme.colorScheme.primary,
+                  ),
+                modifier = Modifier.weight(1f).testTag("daily_goal_chip_${hrs.toInt()}"),
+              )
+            }
+          }
+
+          Slider(
+            value = draftHours,
+            onValueChange = { draftHours = (round(it * 2f) / 2f).coerceIn(0.5f, 12f) },
+            valueRange = 0.5f..12.0f,
+            steps = 22,
+            modifier = Modifier.fillMaxWidth().testTag("daily_goal_hours_slider"),
+          )
+
+          Button(
+            onClick = {
+              haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+              onUpdateGoalHours(snappedHours)
+              showEditor = false
+            },
+            modifier = Modifier.fillMaxWidth().height(48.dp).testTag("daily_goal_save_button"),
+            shape = MaterialTheme.shapes.medium,
+          ) {
+            Text("Save ${String.format(Locale.US, "%.1f", snappedHours)}h Daily Goal")
+          }
+        }
+      }
     }
   }
 }

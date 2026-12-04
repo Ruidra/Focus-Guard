@@ -30,6 +30,20 @@ data class StreakDayCell(
   val isToday: Boolean,
 )
 
+data class TimeOfDaySlice(
+  val label: String,
+  val windowHint: String,
+  val minutesFocused: Int,
+)
+
+data class FocusRankInfo(
+  val score: Int = 0,
+  val level: Int = 1,
+  val rankTitle: String = "Initiator",
+  val nextRankTitle: String = "Apprentice",
+  val levelProgress: Float = 0f,
+)
+
 data class FocusStatisticsSummary(
   val totalFocusMinutes: Int = 0,
   val todayFocusMinutes: Int = 0,
@@ -43,8 +57,11 @@ data class FocusStatisticsSummary(
   val pomodoroCompletionRatePercent: Int = 0,
   val totalBlockedToday: Int = 0,
   val totalBlockedAllTime: Int = 0,
+  val tasksCompletedCount: Int = 0,
   val currentStreakDays: Int = 0,
   val longestStreakDays: Int = 0,
+  val rank: FocusRankInfo = FocusRankInfo(),
+  val timeOfDayBreakdown: List<TimeOfDaySlice> = emptyList(),
   val weeklyDailyBreakdown: List<DailyFocusPoint> = emptyList(),
   val monthlyDailyBreakdown: List<DailyFocusPoint> = emptyList(),
   val todayTimeline: List<TimelineSessionPoint> = emptyList(),
@@ -54,6 +71,18 @@ data class FocusStatisticsSummary(
 )
 
 object StatisticsCalculator {
+
+  private data class RankTier(val minScore: Int, val level: Int, val title: String)
+
+  private val rankTiers =
+    listOf(
+      RankTier(0, 1, "Initiator"),
+      RankTier(120, 2, "Apprentice"),
+      RankTier(350, 3, "Scholar"),
+      RankTier(750, 4, "Strategist"),
+      RankTier(1400, 5, "Architect"),
+      RankTier(2500, 6, "Grandmaster"),
+    )
 
   fun sessionFocusedMinutes(session: FocusSessionEntity): Int {
     val effectiveEnd = session.actualEndTimeMillis.coerceAtLeast(session.startTimeMillis)
@@ -70,6 +99,7 @@ object StatisticsCalculator {
     topBlockedApps: List<BlockedAppStat>,
     blockedTodayCount: Int,
     totalBlockedAllTime: Int = blockedTodayCount,
+    tasksCompletedCount: Int = 0,
     nowMillis: Long = System.currentTimeMillis(),
   ): FocusStatisticsSummary {
     val todayStart = TimeFormatters.startOfDayMillis(nowMillis)
@@ -180,6 +210,16 @@ object StatisticsCalculator {
 
     val (currentStreak, longestStreak) = computeStreaks(activeDayStarts, todayStart)
 
+    val timeOfDayBreakdown = computeTimeOfDayBreakdown(sessions)
+    val rank =
+      computeFocusRank(
+        totalMinutes = totalMinutes,
+        completedSessions = completedSessions.size,
+        currentStreak = currentStreak,
+        blockedResisted = totalBlockedAllTime,
+        tasksCompleted = tasksCompletedCount,
+      )
+
     return FocusStatisticsSummary(
       totalFocusMinutes = totalMinutes,
       todayFocusMinutes = todayMinutes,
@@ -193,14 +233,73 @@ object StatisticsCalculator {
       pomodoroCompletionRatePercent = pomodoroRate,
       totalBlockedToday = blockedTodayCount,
       totalBlockedAllTime = totalBlockedAllTime,
+      tasksCompletedCount = tasksCompletedCount,
       currentStreakDays = currentStreak,
       longestStreakDays = longestStreak,
+      rank = rank,
+      timeOfDayBreakdown = timeOfDayBreakdown,
       weeklyDailyBreakdown = dailyPoints,
       monthlyDailyBreakdown = monthlyPoints,
       todayTimeline = todayTimeline,
       streakCalendarDays = streakCalendar,
       topBlockedApps = topBlockedApps,
       recentSessions = sessions.take(25),
+    )
+  }
+
+  private fun computeTimeOfDayBreakdown(sessions: List<FocusSessionEntity>): List<TimeOfDaySlice> {
+    var morning = 0
+    var afternoon = 0
+    var evening = 0
+    var night = 0
+    sessions.forEach { session ->
+      val mins = sessionFocusedMinutes(session)
+      if (mins <= 0) return@forEach
+      val cal = Calendar.getInstance().apply { timeInMillis = session.startTimeMillis }
+      val hour = cal.get(Calendar.HOUR_OF_DAY)
+      when (hour) {
+        in 5..11 -> morning += mins
+        in 12..16 -> afternoon += mins
+        in 17..21 -> evening += mins
+        else -> night += mins
+      }
+    }
+    return listOf(
+      TimeOfDaySlice("Morning", "5 AM – 12 PM", morning),
+      TimeOfDaySlice("Afternoon", "12 PM – 5 PM", afternoon),
+      TimeOfDaySlice("Evening", "5 PM – 10 PM", evening),
+      TimeOfDaySlice("Night", "10 PM – 5 AM", night),
+    )
+  }
+
+  private fun computeFocusRank(
+    totalMinutes: Int,
+    completedSessions: Int,
+    currentStreak: Int,
+    blockedResisted: Int,
+    tasksCompleted: Int,
+  ): FocusRankInfo {
+    val score =
+      (totalMinutes + completedSessions * 20 + currentStreak * 25 + blockedResisted * 4 + tasksCompleted * 10)
+        .coerceAtLeast(0)
+    var currentTierIdx = 0
+    rankTiers.forEachIndexed { idx, tier ->
+      if (score >= tier.minScore) currentTierIdx = idx
+    }
+    val currentTier = rankTiers[currentTierIdx]
+    val nextTier = rankTiers.getOrNull(currentTierIdx + 1)
+    val progress =
+      if (nextTier == null) 1f
+      else {
+        val span = (nextTier.minScore - currentTier.minScore).coerceAtLeast(1)
+        ((score - currentTier.minScore).toFloat() / span.toFloat()).coerceIn(0f, 1f)
+      }
+    return FocusRankInfo(
+      score = score,
+      level = currentTier.level,
+      rankTitle = currentTier.title,
+      nextRankTitle = nextTier?.title ?: "Max Rank",
+      levelProgress = progress,
     )
   }
 

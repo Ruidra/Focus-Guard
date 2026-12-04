@@ -20,6 +20,7 @@ object FocusNotificationHelper {
   private const val NOTIFICATION_ID_COMPLETE = 2002
   private const val NOTIFICATION_ID_BLOCK_ALERT = 2003
   private const val NOTIFICATION_ID_BREAK = 2004
+  const val NOTIFICATION_ID_SYSTEM_FOCUS = 2010
 
   private fun mainActivityPendingIntent(context: Context, requestCode: Int): PendingIntent =
     PendingIntent.getActivity(
@@ -30,6 +31,55 @@ object FocusNotificationHelper {
       },
       PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
     )
+
+  fun showSystemWideFocusNotification(
+    context: Context,
+    settings: UserSettings,
+    title: String,
+    goalNote: String,
+    remainingMillis: Long,
+    isPaused: Boolean,
+    isBreakActive: Boolean,
+    blockedAppsCount: Int,
+  ) {
+    if (!settings.notificationsEnabled) return
+    if (!PermissionStatusHelper.isNotificationPermissionGranted(context)) return
+
+    val remainingText = TimeFormatters.formatCountdown(remainingMillis)
+    val contentTitle =
+      when {
+        isPaused -> "Focus Session Paused: $title"
+        isBreakActive -> "Break Active: $title"
+        else -> "Focus Session Active: $title"
+      }
+    val goalSuffix = if (goalNote.isNotBlank()) " • $goalNote" else ""
+    val contentText =
+      when {
+        isPaused -> "$remainingText remaining (paused)$goalSuffix"
+        isBreakActive -> "$remainingText break left • Shield paused"
+        else -> "$remainingText remaining • $blockedAppsCount apps shielded$goalSuffix"
+      }
+
+    val notification =
+      NotificationCompat.Builder(context, FocusGuardApplication.CHANNEL_ACTIVE_SESSION)
+        .setSmallIcon(R.drawable.ic_stat_focus_shield)
+        .setContentTitle(contentTitle)
+        .setContentText(contentText)
+        .setOngoing(!isPaused)
+        .setOnlyAlertOnce(true)
+        .setCategory(NotificationCompat.CATEGORY_STATUS)
+        .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+        .setContentIntent(mainActivityPendingIntent(context, 110))
+        .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+        .build()
+
+    context.getSystemService(NotificationManager::class.java)
+      ?.notify(NOTIFICATION_ID_SYSTEM_FOCUS, notification)
+  }
+
+  fun clearSystemWideFocusNotification(context: Context) {
+    context.getSystemService(NotificationManager::class.java)?.cancel(NOTIFICATION_ID_SYSTEM_FOCUS)
+  }
 
   fun showSessionStartedNotification(
     context: Context,

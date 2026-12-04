@@ -134,6 +134,33 @@ data class ScheduledSessionEntity(
   val studyModeName: String = StudyMode.CUSTOM_TIMER.name,
 )
 
+@Entity(
+  tableName = "study_tasks",
+  indices = [
+    Index(value = ["isCompleted", "createdAtMillis"]),
+  ],
+)
+data class StudyTaskEntity(
+  @PrimaryKey(autoGenerate = true) val id: Long = 0,
+  val title: String,
+  val isCompleted: Boolean = false,
+  val createdAtMillis: Long = System.currentTimeMillis(),
+  val completedAtMillis: Long = 0L,
+)
+
+@Entity(
+  tableName = "daily_study_goals",
+  indices = [
+    Index(value = ["updatedAtMillis"]),
+  ],
+)
+data class DailyStudyGoalEntity(
+  @PrimaryKey val dateKey: String,
+  val targetHours: Float = 2.0f,
+  val loggedMinutes: Int = 0,
+  val updatedAtMillis: Long = System.currentTimeMillis(),
+)
+
 data class BlockedAppStat(
   val packageName: String,
   val appName: String,

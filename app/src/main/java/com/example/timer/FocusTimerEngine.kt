@@ -177,6 +177,47 @@ class FocusTimerEngine(
     }
   }
 
+  suspend fun startShortBreak(minutes: Int = 5) {
+    stateMutex.withLock {
+      val current = preferences.getActiveSessionOnce()
+      if (!current.isActive || current.isPaused || current.isBreakActive || current.isShortBreakActive) return
+      val now = System.currentTimeMillis()
+      val clampedMins = minutes.coerceIn(1, 5)
+      val breakMillis = clampedMins * 60_000L
+      val shortBreakEnd = now + breakMillis
+      val updated =
+        current.copy(
+          isShortBreakActive = true,
+          shortBreakEndTimeMillis = shortBreakEnd,
+          shortBreakDurationMinutes = clampedMins,
+        )
+      preferences.setActiveSession(updated)
+      updateSnapshotFromState(updated, now)
+      scheduleCompletionAlarm(shortBreakEnd)
+    }
+  }
+
+  suspend fun endShortBreak() {
+    stateMutex.withLock {
+      val current = preferences.getActiveSessionOnce()
+      if (!current.isActive || !current.isShortBreakActive) return
+      val now = System.currentTimeMillis()
+      val breakStart = current.shortBreakEndTimeMillis - (current.shortBreakDurationMinutes * 60_000L)
+      val elapsedBreak = (now - breakStart).coerceAtLeast(0L)
+      val newEnd = current.endTimeMillis + elapsedBreak
+      val updated =
+        current.copy(
+          isShortBreakActive = false,
+          shortBreakEndTimeMillis = 0L,
+          endTimeMillis = newEnd,
+        )
+      preferences.setActiveSession(updated)
+      updateSnapshotFromState(updated, now)
+      scheduleCompletionAlarm(newEnd)
+      FocusMonitorService.start(context)
+    }
+  }
+
   suspend fun skipBreak(): Boolean =
     stateMutex.withLock {
       val current = preferences.getActiveSessionOnce()
@@ -210,6 +251,39 @@ class FocusTimerEngine(
       true
     }
 
+  suspend fun extendActiveSession(extraMinutes: Int): Boolean =
+    stateMutex.withLock {
+      val current = preferences.getActiveSessionOnce()
+      if (!current.isActive) return false
+      val extraMillis = extraMinutes.coerceIn(1, 120) * 60_000L
+      val now = System.currentTimeMillis()
+      val newEnd = current.endTimeMillis + extraMillis
+      val newTotal = current.totalDurationMillis + extraMillis
+      val updated =
+        current.copy(
+          endTimeMillis = newEnd,
+          totalDurationMillis = newTotal,
+          workDurationMinutes =
+            if (current.currentPhase == SessionPhase.FOCUS)
+              current.workDurationMinutes + extraMinutes.coerceIn(1, 120)
+            else current.workDurationMinutes,
+        )
+      preferences.setActiveSession(updated)
+      updateSnapshotFromState(updated, now)
+      if (!updated.isPaused) {
+        scheduleCompletionAlarm(newEnd)
+      }
+      sessionDao.getSessionById(current.sessionId)?.let { existing ->
+        sessionDao.updateSession(
+          existing.copy(
+            durationMinutes = existing.durationMinutes + extraMinutes.coerceIn(1, 120),
+            plannedEndTimeMillis = existing.plannedEndTimeMillis + extraMillis,
+          )
+        )
+      }
+      true
+    }
+
   suspend fun stopSessionEarly(): Boolean =
     stateMutex.withLock {
       val current = preferences.getActiveSessionOnce()
@@ -220,6 +294,7 @@ class FocusTimerEngine(
       _liveSnapshot.value = LiveTimerSnapshot()
       cancelCompletionAlarm()
       FocusMonitorService.stop(context)
+      com.example.audio.FocusSoundscapeEngine.stop()
       true
     }
 
@@ -252,6 +327,27 @@ class FocusTimerEngine(
   private suspend fun advanceOrCompleteLocked(now: Long): Boolean {
     var current = preferences.getActiveSessionOnce()
     if (!current.isActive || current.isPaused) return false
+
+    if (current.isShortBreakActive) {
+      if (now >= current.shortBreakEndTimeMillis) {
+        val breakStart = current.shortBreakEndTimeMillis - (current.shortBreakDurationMinutes * 60_000L)
+        val elapsedBreak = (current.shortBreakEndTimeMillis - breakStart).coerceAtLeast(0L)
+        val newEnd = current.endTimeMillis + elapsedBreak
+        current =
+          current.copy(
+            isShortBreakActive = false,
+            shortBreakEndTimeMillis = 0L,
+            endTimeMillis = newEnd,
+          )
+        preferences.setActiveSession(current)
+        updateSnapshotFromState(current, now)
+        scheduleCompletionAlarm(newEnd)
+        FocusMonitorService.start(context)
+        return true
+      }
+      return false
+    }
+
     if (now < current.endTimeMillis) return false
 
     val settings = preferences.getSettingsOnce()
@@ -324,6 +420,7 @@ class FocusTimerEngine(
         _liveSnapshot.value = LiveTimerSnapshot()
         cancelCompletionAlarm()
         FocusMonitorService.stop(context)
+        com.example.audio.FocusSoundscapeEngine.stop()
         FocusNotificationHelper.showCompletionNotification(context, current.title, settings)
         return true
       }

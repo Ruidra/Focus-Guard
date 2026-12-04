@@ -4,6 +4,11 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -74,7 +79,11 @@ class MainActivity : ComponentActivity() {
       val viewModel: FocusViewModel = viewModel()
       val uiState by viewModel.uiState.collectAsStateWithLifecycle()
 
-      FocusGuardTheme(themeMode = uiState.settings.themeMode) {
+      FocusGuardTheme(
+        themeMode = uiState.settings.themeMode,
+        isFocusSessionActive = uiState.isFocusSessionActive,
+        isBreakActive = uiState.liveTimer.session.isBreakActive,
+      ) {
         if (uiState.isLoaded) {
           FocusGuardRoot(viewModel = viewModel, uiState = uiState)
         } else {
@@ -219,10 +228,13 @@ private fun FocusGuardRoot(
 
         Column(modifier = Modifier.weight(1f).fillMaxSize()) {
           val activeSession = uiState.liveTimer.session
-          if (
-            activeSession.isActive &&
-              currentRoute in
-                listOf(FocusRoutes.APPS, FocusRoutes.SCHEDULE, FocusRoutes.STATS, FocusRoutes.SETTINGS)
+          AnimatedVisibility(
+            visible =
+              activeSession.isActive &&
+                currentRoute in
+                  listOf(FocusRoutes.APPS, FocusRoutes.SCHEDULE, FocusRoutes.STATS, FocusRoutes.SETTINGS),
+            enter = expandVertically() + fadeIn(),
+            exit = shrinkVertically() + fadeOut(),
           ) {
             ActiveSessionMiniBar(
               title = activeSession.title,
@@ -270,7 +282,8 @@ private fun FocusGuardRoot(
                   viewModel.startFocusSession(
                     title =
                       if (mode == StudyMode.CUSTOM_TIMER) "Deep Study" else mode.displayName,
-                    goalNote = "Stay focused on your study session",
+                    goalNote =
+                      uiState.quickGoalNote.ifBlank { "Stay focused on your study session" },
                     durationMinutes = workMins,
                     strictMode = uiState.settings.strictModeDefault,
                     studyMode = mode,
@@ -283,6 +296,15 @@ private fun FocusGuardRoot(
                 onOpenAppSelection = { navigateTopLevel(FocusRoutes.APPS) },
                 onOpenSchedule = { navigateTopLevel(FocusRoutes.SCHEDULE) },
                 onOpenSettings = { navigateTopLevel(FocusRoutes.SETTINGS) },
+                onUpdateQuickGoal = viewModel::updateQuickGoalNote,
+                onApplyProfile = viewModel::applyProfile,
+                onAddStudyTask = viewModel::addStudyTask,
+                onToggleStudyTask = viewModel::toggleStudyTask,
+                onDeleteStudyTask = viewModel::deleteStudyTask,
+                onClearCompletedTasks = viewModel::clearCompletedStudyTasks,
+                onOpenStatistics = { navigateTopLevel(FocusRoutes.STATS) },
+                onUpdateDailyGoalHours = viewModel::setDailyStudyGoalHours,
+                onLogManualStudyMinutes = viewModel::logManualStudyMinutes,
               )
             }
 
@@ -367,6 +389,15 @@ private fun FocusGuardRoot(
                 onBackToHome = {
                   navController.popBackStack(FocusRoutes.HOME, inclusive = false)
                 },
+                onExtendSession = viewModel::extendActiveSession,
+                onSelectSoundscape = viewModel::selectSoundscape,
+                onSetSoundscapeVolume = viewModel::setSoundscapeVolume,
+                onAddStudyTask = viewModel::addStudyTask,
+                onToggleStudyTask = viewModel::toggleStudyTask,
+                onDeleteStudyTask = viewModel::deleteStudyTask,
+                onClearCompletedTasks = viewModel::clearCompletedStudyTasks,
+                onStartShortBreak = viewModel::startShortBreak,
+                onEndShortBreak = viewModel::endShortBreak,
               )
             }
 

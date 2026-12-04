@@ -5,17 +5,23 @@ import android.graphics.drawable.Drawable
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.FocusGuardApplication
+import com.example.audio.FocusSoundscapeEngine
+import com.example.audio.SoundscapePreset
+import com.example.audio.SoundscapeState
 import com.example.blocking.EssentialAppsPolicy
 import com.example.blocking.InstalledTargetApp
 import com.example.database.AppBlockMode
 import com.example.database.AppCategory
 import com.example.database.BlockProfileEntity
+import com.example.database.DailyStudyGoalEntity
 import com.example.database.ScheduledSessionEntity
 import com.example.database.StudyMode
+import com.example.database.StudyTaskEntity
 import com.example.database.TrackedAppEntity
 import com.example.permissions.PermissionStatusHelper
 import com.example.permissions.PermissionSummary
 import com.example.repository.FocusRepository
+import com.example.services.FocusNotificationHelper
 import com.example.services.ScheduleAlarmScheduler
 import com.example.services.ScheduleConflict
 import com.example.services.ScheduleConflictDetector
@@ -24,6 +30,7 @@ import com.example.settings.ThemeMode
 import com.example.settings.UserSettings
 import com.example.statistics.FocusStatisticsSummary
 import com.example.timer.LiveTimerSnapshot
+import com.example.utils.TimeFormatters
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -31,8 +38,47 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChangedBy
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+
+sealed class FocusSessionState {
+  data object Idle : FocusSessionState()
+
+  data class Active(
+    val sessionId: Long,
+    val title: String,
+    val goalNote: String,
+    val isPaused: Boolean,
+    val isBreakActive: Boolean,
+    val strictMode: Boolean,
+    val remainingMillis: Long,
+    val progressFraction: Float,
+    val currentCycle: Int,
+    val totalCycles: Int,
+    val blockedAppsCount: Int,
+  ) : FocusSessionState()
+}
+
+data class DailyStudyGoalProgress(
+  val dateKey: String = "",
+  val targetHours: Float = 2.0f,
+  val targetMinutes: Int = 120,
+  val sessionStudiedMinutes: Int = 0,
+  val manualLoggedMinutes: Int = 0,
+  val totalStudiedMinutes: Int = 0,
+) {
+  val progressFraction: Float
+    get() =
+      (totalStudiedMinutes.toFloat() / targetMinutes.coerceAtLeast(1).toFloat()).coerceIn(0f, 1f)
+
+  val progressPercent: Int
+    get() = (progressFraction * 100f).toInt().coerceIn(0, 100)
+
+  val isGoalReached: Boolean
+    get() = totalStudiedMinutes >= targetMinutes
+}
 
 data class FeaturedSocialAppUi(
   val packageName: String,
@@ -58,18 +104,26 @@ data class FocusUiState(
   val isLoaded: Boolean = false,
   val settings: UserSettings = UserSettings(),
   val liveTimer: LiveTimerSnapshot = LiveTimerSnapshot(),
+  val focusSessionState: FocusSessionState = FocusSessionState.Idle,
   val apps: List<TrackedAppEntity> = emptyList(),
   val installedFeaturedPackages: List<InstalledTargetApp> = emptyList(),
   val profiles: List<BlockProfileEntity> = emptyList(),
   val schedules: List<ScheduledSessionEntity> = emptyList(),
+  val studyTasks: List<StudyTaskEntity> = emptyList(),
+  val dailyStudyGoal: DailyStudyGoalProgress = DailyStudyGoalProgress(),
+  val soundscape: SoundscapeState = SoundscapeState(),
   val statistics: FocusStatisticsSummary = FocusStatisticsSummary(),
   val permissions: PermissionSummary = PermissionSummary(),
   val diagnostics: ServiceDiagnosticsSnapshot = ServiceDiagnosticsSnapshot(),
   val selectedPresetMinutes: Int = 60,
   val selectedStudyMode: StudyMode = StudyMode.CUSTOM_TIMER,
+  val quickGoalNote: String = "",
   val searchQuery: String = "",
   val selectedCategory: AppCategory? = null,
 ) {
+  val isFocusSessionActive: Boolean
+    get() = focusSessionState is FocusSessionState.Active
+
   val blockedApps: List<TrackedAppEntity>
     get() = apps.filter { it.blockMode == AppBlockMode.BLOCK && !it.isSystemEssential }
 
@@ -139,8 +193,27 @@ class FocusViewModel(application: Application) : AndroidViewModel(application) {
     MutableStateFlow(EssentialAppsPolicy.getInstalledFeaturedSocialApps(application))
   private val selectedPresetMinutesFlow = MutableStateFlow(60)
   private val selectedStudyModeFlow = MutableStateFlow(StudyMode.CUSTOM_TIMER)
+  private val quickGoalNoteFlow = MutableStateFlow("")
   private val searchQueryFlow = MutableStateFlow("")
   private val selectedCategoryFlow = MutableStateFlow<AppCategory?>(null)
+
+  private data class NotificationKey(
+    val isActive: Boolean,
+    val sessionId: Long,
+    val isPaused: Boolean,
+    val isBreakActive: Boolean,
+    val remainingMinuteBucket: Long,
+    val notificationsEnabled: Boolean,
+  )
+
+  val focusSessionState: StateFlow<FocusSessionState> =
+    repository.liveTimerSnapshot
+      .map { snapshot -> toFocusSessionState(snapshot) }
+      .stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.Eagerly,
+        initialValue = FocusSessionState.Idle,
+      )
 
   init {
     viewModelScope.launch {
@@ -150,9 +223,81 @@ class FocusViewModel(application: Application) : AndroidViewModel(application) {
         }
       }
     }
+
+    // Trigger/update or clear the system-wide notification whenever FocusSessionState transitions
+    viewModelScope.launch {
+      var wasActive = false
+      combine(repository.liveTimerSnapshot, repository.settingsFlow) { snapshot, settings ->
+        val state = toFocusSessionState(snapshot)
+        val key =
+          when (state) {
+            is FocusSessionState.Idle ->
+              NotificationKey(
+                isActive = false,
+                sessionId = -1L,
+                isPaused = false,
+                isBreakActive = false,
+                remainingMinuteBucket = -1L,
+                notificationsEnabled = settings.notificationsEnabled,
+              )
+            is FocusSessionState.Active ->
+              NotificationKey(
+                isActive = true,
+                sessionId = state.sessionId,
+                isPaused = state.isPaused,
+                isBreakActive = state.isBreakActive,
+                remainingMinuteBucket = (state.remainingMillis + 59_999L) / 60_000L,
+                notificationsEnabled = settings.notificationsEnabled,
+              )
+          }
+        Triple(key, state, settings)
+      }
+        .distinctUntilChangedBy { it.first }
+        .collect { (_, state, settings) ->
+          when (state) {
+            is FocusSessionState.Active -> {
+              wasActive = true
+              FocusNotificationHelper.showSystemWideFocusNotification(
+                context = app,
+                settings = settings,
+                title = state.title,
+                goalNote = state.goalNote,
+                remainingMillis = state.remainingMillis,
+                isPaused = state.isPaused,
+                isBreakActive = state.isBreakActive,
+                blockedAppsCount = state.blockedAppsCount,
+              )
+            }
+            is FocusSessionState.Idle -> {
+              if (wasActive) {
+                wasActive = false
+                FocusNotificationHelper.clearSystemWideFocusNotification(app)
+              }
+            }
+          }
+        }
+    }
   }
 
-  val uiState: StateFlow<FocusUiState> =
+  private fun toFocusSessionState(snapshot: LiveTimerSnapshot): FocusSessionState {
+    val s = snapshot.session
+    if (!s.isActive) return FocusSessionState.Idle
+    return FocusSessionState.Active(
+      sessionId = s.sessionId,
+      title = s.title,
+      goalNote = s.goalNote,
+      isPaused = s.isPaused,
+      isBreakActive = s.isBreakActive,
+      strictMode = s.strictMode,
+      remainingMillis = snapshot.remainingMillis,
+      progressFraction = snapshot.progressFraction,
+      currentCycle = s.currentCycle,
+      totalCycles = s.totalCycles,
+      blockedAppsCount = s.blockedPackages.size + s.reelsOnlyPackages.size,
+    )
+  }
+
+  private val baseDataFlow =
     combine(
       repository.settingsFlow,
       repository.liveTimerSnapshot,
@@ -160,30 +305,80 @@ class FocusViewModel(application: Application) : AndroidViewModel(application) {
       installedFeaturedFlow,
       repository.blockProfilesFlow,
       repository.schedulesFlow,
-      repository.statisticsFlow,
-      permissionsFlow,
-      repository.diagnosticsFlow,
-      selectedPresetMinutesFlow,
-      selectedStudyModeFlow,
-      searchQueryFlow,
-      selectedCategoryFlow,
+      repository.studyTasksFlow,
+      FocusSoundscapeEngine.state,
     ) { values ->
+      val settings = values[0] as UserSettings
+      val timer = values[1] as LiveTimerSnapshot
       @Suppress("UNCHECKED_CAST")
       FocusUiState(
         isLoaded = true,
-        settings = values[0] as UserSettings,
-        liveTimer = values[1] as LiveTimerSnapshot,
+        settings = settings,
+        liveTimer = timer,
+        focusSessionState = toFocusSessionState(timer),
         apps = values[2] as List<TrackedAppEntity>,
         installedFeaturedPackages = values[3] as List<InstalledTargetApp>,
         profiles = values[4] as List<BlockProfileEntity>,
         schedules = values[5] as List<ScheduledSessionEntity>,
-        statistics = values[6] as FocusStatisticsSummary,
-        permissions = values[7] as PermissionSummary,
-        diagnostics = values[8] as ServiceDiagnosticsSnapshot,
-        selectedPresetMinutes = values[9] as Int,
-        selectedStudyMode = values[10] as StudyMode,
-        searchQuery = values[11] as String,
-        selectedCategory = values[12] as AppCategory?,
+        studyTasks = values[6] as List<StudyTaskEntity>,
+        soundscape = values[7] as SoundscapeState,
+      )
+    }
+
+  private val analyticsAndGoalsFlow =
+    combine(
+      repository.statisticsFlow,
+      repository.todayStudyGoalFlow,
+      permissionsFlow,
+      repository.diagnosticsFlow,
+    ) { stats, goalEntity, perms, diags ->
+      val targetHours = goalEntity?.targetHours ?: 2.0f
+      val targetMinutes = (targetHours * 60f).toInt().coerceAtLeast(30)
+      val manualMinutes = goalEntity?.loggedMinutes ?: 0
+      val goalProgress =
+        DailyStudyGoalProgress(
+          dateKey = goalEntity?.dateKey ?: "",
+          targetHours = targetHours,
+          targetMinutes = targetMinutes,
+          sessionStudiedMinutes = stats.todayFocusMinutes,
+          manualLoggedMinutes = manualMinutes,
+          totalStudiedMinutes = stats.todayFocusMinutes + manualMinutes,
+        )
+      listOf(stats, goalProgress, perms, diags)
+    }
+
+  val uiState: StateFlow<FocusUiState> =
+    combine(
+      baseDataFlow,
+      analyticsAndGoalsFlow,
+      selectedPresetMinutesFlow,
+      selectedStudyModeFlow,
+      quickGoalNoteFlow,
+      searchQueryFlow,
+      selectedCategoryFlow,
+    ) { values ->
+      val base = values[0] as FocusUiState
+      @Suppress("UNCHECKED_CAST")
+      val analyticsBundle = values[1] as List<Any>
+      val stats = analyticsBundle[0] as FocusStatisticsSummary
+      val syncedGoal =
+        (analyticsBundle[1] as DailyStudyGoalProgress).let { gp ->
+          val targetHours =
+            if (gp.dateKey.isNotBlank()) gp.targetHours
+            else (base.settings.dailyGoalMinutes.coerceAtLeast(30) / 60f).coerceIn(0.5f, 12f)
+          val targetMinutes = (targetHours * 60f).toInt().coerceAtLeast(30)
+          gp.copy(targetHours = targetHours, targetMinutes = targetMinutes)
+        }
+      base.copy(
+        statistics = stats,
+        dailyStudyGoal = syncedGoal,
+        permissions = analyticsBundle[2] as PermissionSummary,
+        diagnostics = analyticsBundle[3] as ServiceDiagnosticsSnapshot,
+        selectedPresetMinutes = values[2] as Int,
+        selectedStudyMode = values[3] as StudyMode,
+        quickGoalNote = values[4] as String,
+        searchQuery = values[5] as String,
+        selectedCategory = values[6] as AppCategory?,
       )
     }.stateIn(
       scope = viewModelScope,
@@ -217,8 +412,36 @@ class FocusViewModel(application: Application) : AndroidViewModel(application) {
     }
   }
 
+  fun updateQuickGoalNote(note: String) {
+    quickGoalNoteFlow.value = note.take(120)
+  }
+
   fun updateSearchQuery(query: String) {
     searchQueryFlow.value = query
+  }
+
+  fun selectSoundscape(preset: SoundscapePreset) {
+    FocusSoundscapeEngine.selectPreset(preset)
+  }
+
+  fun setSoundscapeVolume(volume: Float) {
+    FocusSoundscapeEngine.setVolume(volume)
+  }
+
+  fun addStudyTask(title: String) {
+    viewModelScope.launch { repository.addStudyTask(title) }
+  }
+
+  fun toggleStudyTask(id: Long, completed: Boolean) {
+    viewModelScope.launch { repository.toggleStudyTask(id, completed) }
+  }
+
+  fun deleteStudyTask(id: Long) {
+    viewModelScope.launch { repository.deleteStudyTask(id) }
+  }
+
+  fun clearCompletedStudyTasks() {
+    viewModelScope.launch { repository.clearCompletedStudyTasks() }
   }
 
   fun selectCategoryFilter(category: AppCategory?) {
@@ -324,8 +547,20 @@ class FocusViewModel(application: Application) : AndroidViewModel(application) {
     viewModelScope.launch { repository.timerEngine.resumeSession() }
   }
 
+  fun startShortBreak(minutes: Int = 5) {
+    viewModelScope.launch { repository.timerEngine.startShortBreak(minutes) }
+  }
+
+  fun endShortBreak() {
+    viewModelScope.launch { repository.timerEngine.endShortBreak() }
+  }
+
   fun skipBreak() {
     viewModelScope.launch { repository.timerEngine.skipBreak() }
+  }
+
+  fun extendActiveSession(extraMinutes: Int) {
+    viewModelScope.launch { repository.timerEngine.extendActiveSession(extraMinutes) }
   }
 
   fun stopSessionEarly(onStopped: () -> Unit = {}) {
@@ -382,6 +617,14 @@ class FocusViewModel(application: Application) : AndroidViewModel(application) {
 
   fun setDailyGoalMinutes(minutes: Int) {
     viewModelScope.launch { repository.setDailyGoalMinutes(minutes) }
+  }
+
+  fun setDailyStudyGoalHours(targetHours: Float) {
+    viewModelScope.launch { repository.setDailyStudyGoalHours(targetHours) }
+  }
+
+  fun logManualStudyMinutes(deltaMinutes: Int) {
+    viewModelScope.launch { repository.logManualStudyMinutes(deltaMinutes) }
   }
 
   fun setCustomIntervals(workMinutes: Int, breakMinutes: Int, cycles: Int) {

@@ -1,8 +1,11 @@
 package com.example
 
+import android.Manifest
+import android.app.NotificationManager
 import android.content.Context
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageInfo
+import android.os.Looper
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.example.accessibility.DetectionConfidence
@@ -11,17 +14,22 @@ import com.example.accessibility.ShortsDetectionConfig
 import com.example.accessibility.SocialReelsDetector
 import com.example.accessibility.UiNodeSnapshot
 import com.example.accessibility.YouTubeShortsDetector
+import com.example.audio.FocusSoundscapeEngine
+import com.example.audio.SoundscapePreset
 import com.example.blocking.BlockingDecision
 import com.example.blocking.BlockingPolicyEngine
 import com.example.blocking.EssentialAppsPolicy
 import com.example.database.BlockReason
 import com.example.database.BlockedAppStat
+import com.example.database.DailyStudyGoalEntity
 import com.example.database.FocusDatabase
 import com.example.database.FocusSessionEntity
 import com.example.database.ScheduledSessionEntity
 import com.example.database.SessionPhase
 import com.example.database.SessionStatus
 import com.example.database.StudyMode
+import com.example.database.StudyTaskEntity
+import com.example.services.FocusNotificationHelper
 import com.example.services.ScheduleAlarmScheduler
 import com.example.services.ScheduleConflictDetector
 import com.example.settings.ActiveSessionState
@@ -29,8 +37,12 @@ import com.example.settings.FocusPreferencesRepository
 import com.example.statistics.StatisticsCalculator
 import com.example.statistics.StatisticsCsvExporter
 import com.example.timer.FocusTimerEngine
+import com.example.ui.FocusSessionState
+import com.example.ui.FocusViewModel
 import java.util.Calendar
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -694,6 +706,7 @@ class FocusGuardEngineTest {
           topBlockedApps = listOf(BlockedAppStat("com.instagram.android", "Instagram", 4)),
           blockedTodayCount = 4,
           totalBlockedAllTime = 9,
+          tasksCompletedCount = 3,
           nowMillis = now,
         )
       assertEquals(90, stats.todayFocusMinutes)
@@ -706,6 +719,11 @@ class FocusGuardEngineTest {
       assertEquals(67, stats.pomodoroCompletionRatePercent)
       assertEquals(3, stats.currentStreakDays)
       assertEquals(3, stats.longestStreakDays)
+      assertEquals(3, stats.tasksCompletedCount)
+      assertTrue(stats.rank.level >= 2)
+      assertTrue(stats.rank.score >= 300)
+      assertEquals(4, stats.timeOfDayBreakdown.size)
+      assertEquals(150, stats.timeOfDayBreakdown.sumOf { it.minutesFocused })
       assertEquals(7, stats.weeklyDailyBreakdown.size)
       assertEquals(30, stats.monthlyDailyBreakdown.size)
       assertEquals(28, stats.streakCalendarDays.size)
@@ -720,4 +738,155 @@ class FocusGuardEngineTest {
       db.close()
     }
   }
+
+  @Test
+  fun `study task checklist DAO inserts, completes, counts, and clears completed tasks`() = runTest {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val db = Room.inMemoryDatabaseBuilder(context, FocusDatabase::class.java).allowMainThreadQueries().build()
+    try {
+      val dao = db.studyTaskDao()
+      val id1 = dao.insertTask(StudyTaskEntity(title = "Finish Calculus Ch. 4", createdAtMillis = 100L))
+      val id2 = dao.insertTask(StudyTaskEntity(title = "Review Organic Notes", createdAtMillis = 200L))
+
+      assertEquals(2, dao.observeTasks().first().size)
+      assertEquals(0, dao.observeCompletedCount().first())
+
+      dao.setCompleted(id1, true, 300L)
+      assertEquals(1, dao.observeCompletedCount().first())
+
+      dao.clearCompleted()
+      val remaining = dao.observeTasks().first()
+      assertEquals(1, remaining.size)
+      assertEquals(id2, remaining.first().id)
+    } finally {
+      db.close()
+    }
+  }
+
+  @Test
+  fun `extendActiveSession extends active focus deadline and Room session duration`() = runTest {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val db = Room.inMemoryDatabaseBuilder(context, FocusDatabase::class.java).allowMainThreadQueries().build()
+    val prefs = FocusPreferencesRepository(context)
+    try {
+      prefs.resetAllSettingsAndSession()
+      val engine = FocusTimerEngine(context, prefs, db.focusSessionDao())
+      val sessionId =
+        engine.startSession(
+          title = "Flow Block",
+          goalNote = "Read research paper",
+          durationMinutes = 25,
+          blockedPackages = setOf(EssentialAppsPolicy.INSTAGRAM_PACKAGE),
+          smartYoutubeShortsBlocked = true,
+          strictMode = false,
+        )
+      val initial = prefs.getActiveSessionOnce()
+      assertTrue(engine.extendActiveSession(15))
+      val extended = prefs.getActiveSessionOnce()
+      assertEquals(initial.endTimeMillis + 15 * 60_000L, extended.endTimeMillis)
+      assertEquals(initial.totalDurationMillis + 15 * 60_000L, extended.totalDurationMillis)
+      assertEquals(40, extended.workDurationMinutes)
+
+      val dbRow = db.focusSessionDao().getSessionById(sessionId)
+      assertEquals(40, dbRow?.durationMinutes)
+    } finally {
+      prefs.resetAllSettingsAndSession()
+      db.close()
+    }
+  }
+
+  @Test
+  fun `FocusSoundscapeEngine switches presets, updates volume, and stops cleanly offline`() {
+    FocusSoundscapeEngine.stop()
+    FocusSoundscapeEngine.setVolume(0.6f)
+    FocusSoundscapeEngine.selectPreset(SoundscapePreset.SOFT_RAIN)
+    assertEquals(SoundscapePreset.SOFT_RAIN, FocusSoundscapeEngine.state.value.preset)
+    assertEquals(0.6f, FocusSoundscapeEngine.state.value.volume, 0.01f)
+    assertTrue(FocusSoundscapeEngine.state.value.isPlaying)
+
+    FocusSoundscapeEngine.stop()
+    assertEquals(SoundscapePreset.OFF, FocusSoundscapeEngine.state.value.preset)
+    assertFalse(FocusSoundscapeEngine.state.value.isPlaying)
+  }
+
+  @Test
+  fun `daily study goal DAO persists target hours and logged study minutes`() = runTest {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val db = Room.inMemoryDatabaseBuilder(context, FocusDatabase::class.java).allowMainThreadQueries().build()
+    try {
+      val dao = db.dailyStudyGoalDao()
+      dao.upsertGoal(DailyStudyGoalEntity(dateKey = "2026-12-03", targetHours = 4.5f, loggedMinutes = 90))
+      val loaded = dao.observeGoalForDate("2026-12-03").first()
+      assertNotNull(loaded)
+      assertEquals(4.5f, loaded?.targetHours ?: 0f, 0.01f)
+      assertEquals(90, loaded?.loggedMinutes)
+
+      dao.upsertGoal(DailyStudyGoalEntity(dateKey = "2026-12-03", targetHours = 5.0f, loggedMinutes = 150))
+      val updated = dao.getGoalForDateOnce("2026-12-03")
+      assertEquals(5.0f, updated?.targetHours ?: 0f, 0.01f)
+      assertEquals(150, updated?.loggedMinutes)
+      assertEquals(1, dao.observeRecentGoals().first().size)
+    } finally {
+      db.close()
+    }
+  }
+
+  @Test
+  fun `ViewModel FocusSessionState transitions to Active, posts system-wide notification, and clears on stop`() =
+    runBlocking {
+      val app = ApplicationProvider.getApplicationContext<FocusGuardApplication>()
+      Shadows.shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+      app.preferencesRepository.resetAllSettingsAndSession()
+      val notifManager = app.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+      notifManager.cancelAll()
+      val shadowNotif = Shadows.shadowOf(notifManager)
+      val mainLooper = Shadows.shadowOf(Looper.getMainLooper())
+
+      val viewModel = FocusViewModel(app)
+      mainLooper.idle()
+      assertTrue(viewModel.focusSessionState.value is FocusSessionState.Idle)
+
+      viewModel.startFocusSession(
+        title = "Algorithms Sprint",
+        goalNote = "Dynamic programming",
+        durationMinutes = 45,
+        strictMode = false,
+      )
+
+      var attempts = 0
+      while (viewModel.focusSessionState.value !is FocusSessionState.Active && attempts < 60) {
+        mainLooper.idle()
+        delay(50L)
+        attempts++
+      }
+      val activeState = viewModel.focusSessionState.value
+      assertTrue(activeState is FocusSessionState.Active)
+      assertEquals("Algorithms Sprint", (activeState as FocusSessionState.Active).title)
+
+      var notifAttempts = 0
+      while (shadowNotif.getNotification(FocusNotificationHelper.NOTIFICATION_ID_SYSTEM_FOCUS) == null &&
+        notifAttempts < 60
+      ) {
+        mainLooper.idle()
+        delay(50L)
+        notifAttempts++
+      }
+      val posted = shadowNotif.getNotification(FocusNotificationHelper.NOTIFICATION_ID_SYSTEM_FOCUS)
+      assertNotNull(posted)
+
+      viewModel.stopSessionEarly()
+      var stopAttempts = 0
+      while (
+        (viewModel.focusSessionState.value !is FocusSessionState.Idle ||
+          shadowNotif.getNotification(FocusNotificationHelper.NOTIFICATION_ID_SYSTEM_FOCUS) != null) &&
+          stopAttempts < 60
+      ) {
+        mainLooper.idle()
+        delay(50L)
+        stopAttempts++
+      }
+      assertTrue(viewModel.focusSessionState.value is FocusSessionState.Idle)
+      assertNull(shadowNotif.getNotification(FocusNotificationHelper.NOTIFICATION_ID_SYSTEM_FOCUS))
+      app.preferencesRepository.resetAllSettingsAndSession()
+    }
 }
