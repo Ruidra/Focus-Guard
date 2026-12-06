@@ -17,8 +17,10 @@ import com.example.settings.UserSettings
 import com.example.ui.blocking.BlockingActivity
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 class FocusAccessibilityService : AccessibilityService() {
@@ -33,6 +35,8 @@ class FocusAccessibilityService : AccessibilityService() {
   @Volatile private var protectedPackages: Set<String> = emptySet()
   private var lastTreeScanTimeMillis: Long = 0L
   private var lastTreeScanPackage: String = ""
+  private var pendingRetryJob: Job? = null
+  private var currentTargetPackage: String = ""
 
   override fun onServiceConnected() {
     super.onServiceConnected()
@@ -69,13 +73,16 @@ class FocusAccessibilityService : AccessibilityService() {
       return
     }
 
-    // Do not block any applications or feeds during an earned study break
     if (session.isBreakActive) return
 
     val pkg = event.packageName?.toString() ?: return
     if (pkg == packageName || pkg in protectedPackages) return
 
-    // 1. Check full-app blocking first (instant, zero tree traversal cost)
+    if (pkg != currentTargetPackage) {
+      pendingRetryJob?.cancel()
+      currentTargetPackage = pkg
+    }
+
     val decision =
       policyEngine.evaluateForegroundPackage(
         packageName = pkg,
@@ -105,7 +112,6 @@ class FocusAccessibilityService : AccessibilityService() {
 
     if (!needsYoutubeCheck && !needsReelsCheck && !needsBrowserCheck) return
 
-    // Throttle Accessibility tree snapshots per package to keep CPU & battery overhead low during scrolling
     if (
       event.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED &&
         pkg == lastTreeScanPackage &&
@@ -117,9 +123,41 @@ class FocusAccessibilityService : AccessibilityService() {
     lastTreeScanPackage = pkg
     ServiceDiagnosticsTracker.markAccessibilityCheck(blocked = false, note = "Scanned $pkg")
 
-    val root = findPackageWindowRoot(pkg, event) ?: return
+    val root = findPackageWindowRoot(pkg, event)
+    if (root == null) {
+      // Bounded cold-start retry buffer with lifecycle & target package checks
+      if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
+        pendingRetryJob?.cancel()
+        pendingRetryJob = serviceScope.launch(Dispatchers.Main) {
+          delay(65L)
+          if (currentTargetPackage == pkg) {
+            val retryRoot = findPackageWindowRoot(pkg, event)
+            if (retryRoot != null) {
+              ServiceDiagnosticsTracker.markAccessibilityCheck(blocked = false, note = "Cold-start retry succeeded: $pkg")
+              evaluateAndBlockIfNeeded(pkg, retryRoot, session, System.currentTimeMillis(), needsYoutubeCheck, needsReelsCheck, needsBrowserCheck)
+            } else {
+              ServiceDiagnosticsTracker.markAccessibilityCheck(blocked = false, note = "Cold-start retry failed (null root): $pkg")
+            }
+          } else {
+            ServiceDiagnosticsTracker.markAccessibilityCheck(blocked = false, note = "Cold-start retry cancelled (package changed)")
+          }
+        }
+      }
+      return
+    }
 
-    // 2. Smart YouTube Shorts detection (allows normal educational videos, playlists, search, Home)
+    evaluateAndBlockIfNeeded(pkg, root, session, now, needsYoutubeCheck, needsReelsCheck, needsBrowserCheck)
+  }
+
+  private fun evaluateAndBlockIfNeeded(
+    pkg: String,
+    root: AccessibilityNodeInfo,
+    session: ActiveSessionState,
+    now: Long,
+    needsYoutubeCheck: Boolean,
+    needsReelsCheck: Boolean,
+    needsBrowserCheck: Boolean,
+  ) {
     if (needsYoutubeCheck) {
       val snapshot = AccessibilityNodeSnapshotAdapter.captureSafeSnapshot(root)
       val config =
@@ -142,7 +180,6 @@ class FocusAccessibilityService : AccessibilityService() {
       return
     }
 
-    // 3. Smart Social Media Reels / TikTok Feed detection (keeps Instagram DM & TikTok Inbox accessible)
     if (needsReelsCheck) {
       val snapshot = AccessibilityNodeSnapshotAdapter.captureSafeSnapshot(root)
       val reelsMatch = socialReelsDetector.detect(pkg, snapshot)
@@ -161,7 +198,6 @@ class FocusAccessibilityService : AccessibilityService() {
       return
     }
 
-    // 4. Browser Short-Form URL detection (blocks /shorts, /reels, tiktok.com; preserves normal /watch URLs)
     if (needsBrowserCheck) {
       val snapshot =
         AccessibilityNodeSnapshotAdapter.captureSafeSnapshot(
@@ -257,16 +293,15 @@ class FocusAccessibilityService : AccessibilityService() {
     startActivity(intent)
   }
 
-  override fun onInterrupt() {
-    // No persistent audio/feedback resources held
-  }
+  override fun onInterrupt() {}
 
   override fun onDestroy() {
     super.onDestroy()
+    pendingRetryJob?.cancel()
     serviceScope.cancel()
   }
 
   companion object {
-    private const val TREE_SCAN_THROTTLE_MS = 180L
+    private const val TREE_SCAN_THROTTLE_MS = 150L
   }
 }

@@ -2,21 +2,43 @@ package com.example.ui.theme
 
 import androidx.compose.ui.graphics.Color
 
-// Deep Navy & Dark Slate Premium Dark Palette (Indigo/Blue Primary)
-val NavyDeep = Color(0xFF060B18)
-val NavySurface = Color(0xFF0F172A)
-val NavyCard = Color(0xFF162038)
-val NavyCardElevated = Color(0xFF1E2946)
-val NavyOutline = Color(0xFF283657)
+// Dark Futuristic Default Palette
+val DarkFuturisticBgPrimary = Color(0xFF080D19)
+val DarkFuturisticBgSecondary = Color(0xFF0D1424)
+val DarkFuturisticBgTertiary = Color(0xFF111B2D)
 
-val SapphirePrimary = Color(0xFF5B7CFA)
-val CyanGlow = Color(0xFF38BDF8)
-val SapphireSoft = Color(0xFF1C2B5E)
-val VioletAccent = Color(0xFF7C5CFF)
+val DarkGlassPrimary = Color(0xFF142039)
+val DarkGlassSecondary = Color(0xFF192943)
+val DarkGlassElevated = Color(0xFF1D2D49)
+val DarkGlassOutline = Color(0x26FFFFFF) // ~15% translucent white border
+
+val FuturisticCyan = Color(0xFF35C8FF)
+val FuturisticElectricBlue = Color(0xFF6475FF)
+val FuturisticViolet = Color(0xFF9875FF)
+
+val FuturisticSuccess = Color(0xFF25D6A0)
+val FuturisticWarning = Color(0xFFFFBD59)
+val FuturisticError = Color(0xFFFF637C)
+
+val FuturisticTextPrimary = Color(0xFFF4F7FF)
+val FuturisticTextSecondary = Color(0xFFA5B4CF)
+val FuturisticTextMuted = Color(0xFF71819D)
+
+// Aliases for compatibility
+val NavyDeep = DarkFuturisticBgPrimary
+val NavySurface = DarkFuturisticBgSecondary
+val NavyCard = DarkGlassPrimary
+val NavyCardElevated = DarkGlassElevated
+val NavyOutline = DarkGlassOutline
+
+val SapphirePrimary = FuturisticElectricBlue
+val CyanGlow = FuturisticCyan
+val SapphireSoft = DarkGlassSecondary
+val VioletAccent = FuturisticViolet
 val VioletSoft = Color(0xFF261E54)
 
-val InkLight = Color(0xFFF1F5FF)
-val InkMuted = Color(0xFF94A3C8)
+val InkLight = FuturisticTextPrimary
+val InkMuted = FuturisticTextSecondary
 
 // Clean Optional Light Palette
 val AlabasterBg = Color(0xFFF3F6FC)
@@ -33,9 +55,9 @@ val InkDark = Color(0xFF0B1324)
 val InkDarkMuted = Color(0xFF4C5B78)
 
 // Semantic Tokens
-val EmeraldSuccess = Color(0xFF10B981)
-val AmberWarning = Color(0xFFF59E0B)
-val CoralDanger = Color(0xFFEF4444)
+val EmeraldSuccess = FuturisticSuccess
+val AmberWarning = FuturisticWarning
+val CoralDanger = FuturisticError
 
 // Active Focus Session Theme Shift Tokens (Obsidian Teal & Electric Cyan Sanctuary)
 val FocusObsidianBg = Color(0xFF030D14)

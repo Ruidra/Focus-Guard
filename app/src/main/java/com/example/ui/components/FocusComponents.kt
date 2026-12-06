@@ -486,9 +486,11 @@ fun FocusTimerRing(
 
       Text(
         text = timeText,
-        style = MaterialTheme.typography.displayLarge.copy(fontFamily = MonoFontFamily),
+        style = MaterialTheme.typography.headlineLarge.copy(fontFamily = MonoFontFamily, fontWeight = FontWeight.Bold),
         color = MaterialTheme.colorScheme.onBackground,
         textAlign = TextAlign.Center,
+        maxLines = 1,
+        softWrap = false,
       )
       Spacer(modifier = Modifier.height(6.dp))
       Text(
